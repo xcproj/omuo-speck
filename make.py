@@ -1,0 +1,438 @@
+"""Turns glyphs.txt into omuo speck. Needs: pip install fonttools brotli
+
+Every character is made of one glyph, the dot, placed again and again on a grid of 100. So the whole weight
+axis is one dot that grows, and the file stays tiny.
+"""
+
+import base64
+import io
+import json
+import re
+import unicodedata
+from pathlib import Path
+
+from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
+from fontTools.fontBuilder import FontBuilder
+from fontTools.pens.ttGlyphPen import TTGlyphPen
+from fontTools.ttLib import TTFont, newTable
+from fontTools.ttLib.tables.ttProgram import Program
+from fontTools.ttLib.tables.TupleVariation import TupleVariation
+
+HERE = Path(__file__).parent
+CELL, TOP = 100, 6  # one step of the grid, and the row that capitals reach
+THIN, REGULAR, BOLD = 28, 46, 56  # how big the dot is at each weight
+SPECK = 17  # the only smaller dots, for the lines of a staff
+
+
+def read(text):
+    """glyphs.txt -> [(name, code, rows)]"""
+    found, names, rows, same, sets, tag = [], None, [], [], {}, None
+
+    def close():
+        if not names:
+            return
+        for i, (name, code) in enumerate(names):
+            g = [r[i] for r in rows]
+            if len({len(r) for r in g}) != 1 or set("".join(g)) - set("#."):
+                raise SystemExit(f"{name}: every row has to be as wide as the others, in # and .  {g}")
+            found.append((name, code, g)) if not tag else sets[tag][1].append((code, g))
+
+    for line in text.splitlines():
+        if line.startswith("alt:"):  # another way to draw some letters
+            _, tag, label = line.split(" ", 2)
+            sets[tag] = (label, [])
+        elif line.startswith("same:"):  # letters that look exactly like another one
+            same += [(ord(t[0]), ord(t[2])) for t in line[5:].split()]
+        elif line.startswith("= "):
+            close()
+            names, rows = [], []
+            for t in line[2:].split():
+                name, _, code = t.rpartition(":") if len(t) > 1 else (None, None, None)
+                names.append((name, int(code, 16)) if name else (None, ord(t)))
+        elif names and line.strip() and not set(line) - set("#. "):
+            rows.append(line.split())
+            if len(rows[-1]) != len(names):
+                raise SystemExit(f"{len(names)} characters are named but this row has {len(rows[-1])}: {line}")
+        elif names and not line.strip():
+            close()
+            names, rows = None, []
+    close()
+    return found, same, sets
+
+
+glyphs, widths, cmap, made = {}, {}, {}, {}
+
+
+def disc(radius):
+    """A circle in eight curves, always with the same points so one weight can grow into another."""
+    k, d = 0.41421356 * radius, 0.70710678 * radius
+    on = [(radius, 0), (d, -d), (0, -radius), (-d, -d), (-radius, 0), (-d, d), (0, radius), (d, d)]
+    off = [(radius, -k), (k, -radius), (-k, -radius), (-radius, -k), (-radius, k), (-k, radius), (k, radius), (radius, k)]
+    pen = TTGlyphPen(None)
+    pen.moveTo(tuple(map(round, on[0])))
+    for i in range(8):
+        pen.qCurveTo(tuple(map(round, off[i])), tuple(map(round, on[(i + 1) % 8])))
+    pen.closePath()
+    return pen.glyph()
+
+
+def put(name, dots, width, specks=()):
+    """dots and specks are (column, row), and row 0 stands on the baseline"""
+    pen = TTGlyphPen(glyphs)
+    for kind, spots in (("speck", specks), ("dot", dots)):
+        for x, y in sorted(set(spots)):
+            pen.addComponent(kind, (1, 0, 0, 1, x * CELL + CELL // 2, y * CELL + CELL // 2))
+    glyphs[name] = pen.glyph()
+    made[name] = (set(dots), width)
+    widths[name] = width * CELL
+
+
+def spots(rows, dx=0, top=None):
+    top = top if top is not None else TOP + 2 if len(rows) == 11 else TOP
+    return [(x + dx, top - y) for y, r in enumerate(rows) for x, c in enumerate(r) if c == "#"]
+
+
+for kind, size in (("dot", REGULAR), ("speck", SPECK)):
+    glyphs[kind], widths[kind] = disc(size), 0
+
+icons = []
+shape = {}  # code -> the dots of a letter and how wide it is, for putting accents on
+drawn, same, sets = read((HERE / "glyphs.txt").read_text(encoding="utf8"))
+for name, code, rows in drawn:
+    gid = f"u{code:04X}"
+    if code in cmap:
+        raise SystemExit(f"{chr(code)} is drawn twice")
+    # the gap between characters is one column, after each one
+    put(gid, spots(rows), len(rows[0]) + 1)
+    cmap[code] = gid
+    shape[code] = (spots(rows), len(rows[0]))
+    if name and name.isalpha():
+        icons.append((name, gid, code))
+for code, other in same:
+    if code in cmap:
+        raise SystemExit(f"{chr(code)} is drawn and also the same as {chr(other)}")
+    cmap[code], shape[code] = cmap[other], shape[other]
+put("space", [], 3)
+cmap[32] = cmap[0xA0] = "space"
+
+# ---- accents ----
+# Each one is drawn twice, for letters with an odd or an even number of columns, so it always sits in the middle and on the grid.
+# The number is how many columns to move it from the middle.
+ABOVE = {
+    0x300: ("#. .#", -.5, "#. .#", 0), 0x301: (".# #.", .5, ".# #.", 0), 0x302: (".#. #.#", 0, ".##. #..#", 0),
+    0x303: (".##.# #..#.", 0, ".#.# #.#.", 0), 0x304: ("###", 0, "####", 0), 0x306: ("#...# .###.", 0, "#..# #..# .##.", 0),
+    0x307: ("#", 0, "#", .5), 0x308: ("#.#", 0, "#..#", 0), 0x309: ("##. ..# .#.", 0, "##. ..# .#.", .5),
+    0x30A: (".#. #.# .#.", 0, ".##. #..# .##.", 0), 0x30B: ("#.# #.#", 1, "#.# #.#", .5), 0x30C: ("#.# .#.", 0, "#..# .##.", 0),
+    0x30F: ("#.#. .#.#", -.5, "#.#. .#.#", 0), 0x311: (".###. #...#", 0, ".##. #..# #..#", 0),
+}
+BELOW = {0x323: ("#", 0, 2), 0x326: (".# #.", 0, 2), 0x327: (".#. ..# ##.", 0, 1), 0x324: ("#.#", 0, 2), 0x331: ("###", 0, 2), 0x32E: ("#.# .#.", 0, 2)}
+
+
+def place(rows, width, move):
+    """the column an accent starts at, over a letter this wide"""
+    return int((width - len(rows[0])) / 2 + move + (.5 if (width - len(rows[0])) % 2 and not move % 1 else 0)) if width >= len(rows[0]) else -((len(rows[0]) - width + 1) // 2)
+
+
+def accent(base, mark):
+    """base is (dots, width). Gives the same back with the mark on, or None if there's no such mark"""
+    dots, width = set(base[0]), base[1]
+    top, low, char = max(y for _, y in dots), min(y for _, y in dots), base[2]
+    if mark == 0x30C and char in "dtlL":  # d, t and l wear theirs as a tick at the side
+        dots |= {(width + 1, 6), (width + 1, 5)}
+    elif mark == 0x327 and char in "gkKlLnNrRG":  # and these a comma instead of a cedilla
+        dots |= {(2, top + 2), (3, top + 3)} if char == "g" else {(width // 2, -2), (width // 2 - 1, -3)}
+    elif mark == 0x328:  # an ogonek hangs from the right foot
+        x = (min if char in "iI" else max)(x for x, y in dots if y == 0)
+        dots |= {(x, -1), (x + 1, -2), (x + 2, -2)} if char not in "iI" else {(x, -1), (x + 1, -2)}
+    elif mark == 0x31B:  # a horn
+        dots |= {(width, 4 if top <= 5 else 6), (width, 5 if top <= 5 else 7)} | ({(width - 1, 4)} if char == "o" else set()) | ({(width - 1, 6)} if char == "O" else set())
+    elif mark in ABOVE:
+        odd, a, even, b = ABOVE[mark]
+        rows, move = (odd.split(), a) if width % 2 else (even.split(), b)
+        x = place(rows, width, move)
+        dots |= {(x + i, top + 1 + len(rows) - j) for j, r in enumerate(rows) for i, c in enumerate(r) if c == "#"}
+    elif mark in BELOW:
+        text, move, gap = BELOW[mark]
+        rows = text.split()
+        x, foot = place(rows, width, move), min(low, 0) if mark != 0x327 else 0
+        dots |= {(x + i, foot - gap - j) for j, r in enumerate(rows) for i, c in enumerate(r) if c == "#"}
+    else:
+        return None
+    left = min(0, min(x for x, _ in dots))
+    dots = {(x - left, y) for x, y in dots}
+    return dots, max(width - left, max(x for x, _ in dots) + 1), char
+
+
+def wearing(text, shape=shape):
+    """a letter and its accents, as (dots, width), or None"""
+    parts = unicodedata.normalize("NFD", text)
+    if len(parts) < 2 or ord(parts[0]) not in shape:
+        return None
+    dots, width = shape[ord(parts[0])]
+    if parts[0] in "ijіј" and any(ord(m) in ABOVE for m in parts[1:]):
+        dots = [(x, y) for x, y in dots if y < 5]  # the dot makes way
+    got = (set(dots), width, parts[0])
+    for m in sorted(parts[1:], key=lambda m: ord(m) != 0x31B):
+        got = accent(got, ord(m))
+        if not got:
+            return None
+    return got
+
+
+BLOCKS = [(0xC0, 0x250), (0x386, 0x3CF), (0x400, 0x530), (0x1E00, 0x1F00)]
+for a, b in BLOCKS:
+    for code in range(a, b):
+        got = code not in cmap and wearing(chr(code))
+        if got:
+            put(f"u{code:04X}", got[0], got[1] + 1)
+            cmap[code] = f"u{code:04X}"
+            shape[code] = got[:2]
+
+# Cyrillic letters with a tail or a hook at the foot, for the languages of Central Asia and the Caucasus
+for pair, base in {"Ққ": "Кк", "Ңң": "Нн", "Ҳҳ": "Хх", "Ҷҷ": "Чч", "Җҗ": "Жж", "Ҭҭ": "Тт", "Ҙҙ": "Зз", "Ҫҫ": "Сс", "Ӌӌ": "Чч", "Ӊӊ": "Нн"}.items():
+    for char, b in zip(pair, base):
+        dots, width = shape[ord(b)]
+        if char in "ҘҙҪҫ":
+            got = (set(dots) | {(width // 2, -1), (width // 2 - 1, -2)}, width)
+        else:
+            foot = width // 2 if char in "Ҭҭ" else width - 1
+            got = (set(dots) | ({(foot, -1)} if char in "ӋӌҬҭ" else {(width, 0), (width, -1)}), width + (char not in "ӋӌҬҭ"))
+        put(f"u{ord(char):04X}", *got[:1], got[1] + 1)
+        cmap[ord(char)], shape[ord(char)] = f"u{ord(char):04X}", got
+
+# the ones that are other characters in a new place
+low = {0x2080 + i: c for i, c in enumerate([0x2070, 0xB9, 0xB2, 0xB3] + list(range(0x2074, 0x207A)))}
+for code, up in low.items():
+    dots, width = [(x, y - 4) for x, y in shape[up][0]], shape[up][1]
+    put(f"u{code:04X}", dots, width + 1)
+    cmap[code] = f"u{code:04X}"
+for i in range(1, 9):  # little bars that climb, for drawing charts in a line of text
+    put(f"u{0x2580 + i:04X}", [(x, y) for x in range(3) for y in range(i)], 4)
+    cmap[0x2580 + i] = f"u{0x2580 + i:04X}"
+for code, other in {0xB5: 0x3BC, 0x2010: 0x2D, 0x2011: 0x2D, 0x2126: 0x3A9, 0x2219: 0xB7, 0x2009: 32, 0x202F: 32}.items():
+    cmap.setdefault(code, cmap[other])
+
+# accents typed on their own after a letter: every Cyrillic vowel, and r, gets a proper joined shape
+joined, loose = {}, {}
+for mark in (*ABOVE, *BELOW):
+    got = accent(({(0, 3)}, 5, ""), mark)
+    dots = got[0] - {(0, 3)}
+    loose[mark] = f"u{mark:04X}"
+    put(loose[mark], [(x, y + 1) if mark in ABOVE else (x, y) for x, y in dots], 0)
+    cmap[mark] = loose[mark]
+for char in "аеёиіїоуўыэюяєрАЕЁИІЇОУЎЫЭЮЯЄРrR":
+    for mark in ABOVE:
+        whole = char + chr(mark)
+        if len(unicodedata.normalize("NFC", whole)) == 1 and ord(unicodedata.normalize("NFC", whole)) in cmap:
+            joined[(ord(char), mark)] = cmap[ord(unicodedata.normalize("NFC", whole))]
+            continue
+        got = wearing(whole)
+        name = f"u{ord(char):04X}_{mark:04X}"
+        put(name, got[0], got[1] + 1)
+        joined[(ord(char), mark)] = name
+box = next(r for n, c, r in drawn if c == 0xFFFD)
+put(".notdef", spots(box), 6)
+
+# ---- music: with the ss20 feature on, letters are notes on a staff ----
+# a to g are the octave from middle C, A to G the one above. Lines are two rows apart, so each step up is one row.
+LINES = (-1, 1, 3, 5, 7)
+staff = {}
+
+
+def on_staff(char, dots, width, ledger=()):
+    name = f"staff_{ord(char):04X}"
+    dots = set(dots)
+    lines = {(x, y) for x in range(width) for y in LINES} | set(ledger)
+    put(name, dots, width, lines - dots)
+    staff[char] = name
+
+
+for i, letter in enumerate("cdefgab"):
+    for char, row in ((letter, i - 3), (letter.upper(), i + 4)):
+        up = row < 3
+        head = [(1, row), (2, row), (3, row)] + ([(0, row - 1), (1, row - 1)] if up else [(3, row + 1), (4, row + 1)])
+        stem = [(3, row + s) for s in range(1, 7)] if up else [(1, row - s) for s in range(1, 7)]
+        ledger = [(x, y) for y in (-3, 9) for x in range(5) if (y == -3 and row <= y) or (y == 9 and row >= y)]
+        on_staff(char, head + stem, 6, ledger)
+CLEF = ["...##..", "...#.#.", "...#.#.", "...##..", "..##...", ".#.#...", "#..#...", "#..###.", "#.##..#", "#..#..#", ".#.#.#.", "..###..", "...#...", ".#.#...", "..#...."]
+on_staff("&", spots(CLEF, 1, 9), 9)
+on_staff("|", [(1, y) for y in range(-1, 8)], 3)
+on_staff("!", [(1, y) for y in range(-1, 8)] + [(3, y) for y in range(-1, 8)], 4)
+on_staff("-", [], 1)
+on_staff(" ", [], 2)
+on_staff("_", spots(["#..", ".#.", ".##", "##.", ".#.", ".##", "#..", ".#."], 1, 7), 5)
+on_staff("#", spots([".#.#.", ".#.##", "####.", ".#.##", "####.", ".#.#."], 0, 5), 5)
+
+# every line is one dot thick, like the letters. Only a dot standing on its own can be two by two
+big = []
+for name, g in [(name, g) for name, g, _ in icons] + [(f"{c} on the staff", g) for c, g in staff.items()]:
+    dots = made[g][0]
+    for x, y in dots:
+        block = {(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)}
+        if block <= dots:
+            if dots & {(x + i, y + j) for i in range(-1, 3) for j in range(-1, 3)} - block:
+                raise SystemExit(f"{name} has a line that is two dots thick")
+            big.append(name)
+print("big dots:", *big)
+
+# ---- other ways to draw a letter ----
+swaps = {}  # tag -> {glyph: the glyph that takes its place}
+for tag, (label, redrawn) in sets.items():
+    swap = swaps[tag] = {}
+    for code, rows in redrawn:
+        whole = cmap[code]
+        new = (spots(rows), len(rows[0]))
+        put(f"{whole}.{tag}", new[0], new[1] + 1)
+        swap[whole] = f"{whole}.{tag}"
+        alike = {c for c in cmap if cmap[c] == whole}  # the Cyrillic а is the Latin a
+        other = {**shape, **{c: new for c in alike}}
+        wears = [(chr(c), g) for c, g in cmap.items()] + [(chr(c) + chr(m), g) for (c, m), g in joined.items()]
+        for text, g in wears:  # and the same letter with every accent
+            parts = unicodedata.normalize("NFD", text)
+            if len(parts) > 1 and ord(parts[0]) in alike and g not in swap and (got := wearing(text, other)):
+                put(f"{g}.{tag}", got[0], got[1] + 1)
+                swap[g] = f"{g}.{tag}"
+
+
+def squared(dots):
+    """fills in the corners that were left out to make a letter look round"""
+    more = set()
+    for x in range(-1, 12):
+        for y in range(-4, 14):
+            if (x, y) in dots:
+                continue
+            for i in (1, -1):
+                for j in (1, -1):
+                    if all(d in dots for d in ((x + i, y), (x + 2 * i, y), (x, y + j), (x, y + 2 * j))) and not dots & {(x - i, y), (x, y - j), (x + i, y + j)}:
+                        more.add((x, y))
+    return more
+
+
+swap = swaps["ss02"] = {}
+letters = {cmap[c] for c in cmap if chr(c).isalnum()} | set(joined.values())
+for g in sorted(letters | {new for old in list(swaps.values()) for new in old.values()}):
+    dots, width = made[g]
+    if more := squared(dots):
+        put(f"{g}.sq", dots | more, width)
+        swap[g] = f"{g}.sq"
+# sets made of the ones above
+BUNDLES = {"ss01": ("Hyperlegible", ["cv03", "cv07", "cv10", "cv11", "cv12", "cv13"]), "ss03": ("Schoolbook", ["cv01", "cv05", "cv06", "cv08", "cv09"])}
+
+
+def rules():
+    letters = {chr(c): g for c, g in cmap.items()}
+    out = ["languagesystem DFLT dflt;", "languagesystem latn dflt;", "feature liga {"]
+    for name, gid, _ in sorted(icons, key=lambda i: -len(i[0])):
+        for word in (name.lower(), name.upper()):  # so a name still works in text that's set in capitals
+            out.append("  sub " + " ".join(letters[c] for c in f":{word}:") + f" by {gid};")
+    out += ["} liga;", "feature ccmp {"]
+    out += sorted({f"  sub {cmap[c]} {loose[m]} by {g};" for (c, m), g in joined.items()})
+    out += ["} ccmp;"]
+    # any other letter: the accent finds the middle of its top, or its foot
+    seen, tops, feet = set(), [], []
+    for code, (dots, width) in shape.items():
+        if chr(code).isalpha() and cmap[code] not in seen:
+            seen.add(cmap[code])
+            x = (width - 5) // 2 * CELL
+            tops.append(f"  pos base {cmap[code]} <anchor {x} {(max(y for _, y in dots) - 4) * CELL}> mark @TOP <anchor {x} {min(0, min(y for _, y in dots)) * CELL}> mark @FOOT;")
+    out += [f"markClass {loose[m]} <anchor 0 0> @{'TOP' if m in ABOVE else 'FOOT'};" for m in loose]
+    out += ["feature mark {", *tops, "} mark;", *styles()]
+    out += ["feature ss20 {", '  featureNames { name "Music"; };']
+    out += [f"  sub {letters[c]} by {g};" for c, g in staff.items()]
+    return "\n".join(out + ["} ss20;"])
+
+
+def styles():
+    out = []
+    for tag, swap in swaps.items():
+        out += [f"lookup {tag}_swap {{", *(f"  sub {a} by {b};" for a, b in swap.items()), f"}} {tag}_swap;"]
+    for tag, (label, _) in sets.items():
+        out += [f"feature {tag} {{", f'  cvParameters {{ FeatUILabelNameID {{ name "{plain(label)}"; }}; }};', f"  lookup {tag}_swap;", f"}} {tag};"]
+    out += ["feature zero {", "  lookup cv03_swap;", "} zero;"]
+    for tag, (label, tags) in {**BUNDLES, "ss02": ("Square corners", ["ss02"])}.items():
+        out += [f"feature {tag} {{", f'  featureNames {{ name "{label}"; }};', *(f"  lookup {t}_swap;" for t in tags), f"}} {tag};"]
+    return out
+
+
+def plain(label):
+    return "".join(c if ord(c) < 128 else f"\\{ord(c):04x}" for c in label)
+
+
+first = [".notdef", "space", "dot", "speck"]
+order = first + sorted(set(glyphs) - set(first))
+fb = FontBuilder(1000, isTTF=True)
+fb.setupGlyphOrder(order)
+fb.setupCharacterMap(cmap)
+fb.setupGlyf(glyphs)
+fb.setupHorizontalMetrics({g: (widths[g], getattr(fb.font["glyf"][g], "xMin", 0) or 0) for g in order})
+# A line is 1.2 times as tall as the font, with the capitals in the middle of it. The win numbers only say how far an accent can reach
+# before old Windows apps cut it off, and bit 7 of fsSelection keeps everyone else from using them, so it looks the same everywhere.
+fb.setupHorizontalHeader(ascent=950, descent=-250)
+fb.setupNameTable({
+    "familyName": "omuo speck", "styleName": "Regular", "uniqueFontIdentifier": "omuo speck 1.0",
+    "fullName": "omuo speck", "psName": "OmuoSpeck-Regular", "version": "Version 1.000",
+    "copyright": "Copyright 2026 Niko (https://niko.computer)", "manufacturer": "omuo", "designer": "Niko",
+    "vendorURL": "https://niko.computer/things/omuo-speck", "designerURL": "https://niko.computer",
+    "licenseDescription": "This Font Software is licensed under the SIL Open Font License, Version 1.1.", "licenseInfoURL": "https://openfontlicense.org",
+})
+fb.setupOS2(version=4, fsSelection=0x40 | 0x80, sTypoAscender=950, sTypoDescender=-250, sTypoLineGap=0, usWinAscent=1500, usWinDescent=500, sCapHeight=700, sxHeight=500, usWeightClass=400, fsType=0)
+fb.setupPost()
+
+# Leave the dots exactly where they are drawn. Without this, browsers nudge whole rows on to the nearest pixel and the gaps come out uneven.
+for g in fb.font["glyf"].glyphs.values():
+    if g.isComposite():
+        for part in g.components:
+            part.flags &= ~0x0004
+prep = fb.font["prep"] = newTable("prep")
+prep.program = Program()
+prep.program.fromAssembly(["PUSHW[ ]", "511", "SCANCTRL[ ]", "PUSHB[ ]", "4", "SCANTYPE[ ]", "PUSHB[ ]", "3 1", "INSTCTRL[ ]"])
+fb.font["maxp"].maxStackElements = 8  # room for the little program above
+gasp = fb.font["gasp"] = newTable("gasp")
+gasp.version, gasp.gaspRange = 1, {0xFFFF: 0x000A}
+fb.setupFvar([("wght", 100, 400, 900, "Weight"), ("ROND", 0, 100, 100, "Roundness")], [
+    {"location": {"wght": w, "ROND": 100}, "stylename": n} for n, w in (("Thin", 100), ("Light", 250), ("Regular", 400), ("Medium", 500), ("Bold", 700), ("Black", 900))])
+
+
+def box(radius):
+    """disc() with its corners pushed out into a square, point for point"""
+    q = radius * .92  # a full square has more ink than a circle, so it's drawn a little smaller
+    on = [(q, 0), (q, -q), (0, -q), (-q, -q), (-q, 0), (-q, q), (0, q), (q, q)]
+    return [p for i in range(8) for p in (on[i], tuple((a + b) / 2 for a, b in zip(on[i], on[(i + 1) % 8])))]
+
+
+round_, minus, plus = (disc(z).coordinates for z in (REGULAR, THIN, BOLD))
+
+
+def step(*parts):
+    """the moves that take the regular dot to another, less the ones already made"""
+    return [tuple(round(sum(k * p[i][a] for k, p in parts)) for a in (0, 1)) for i in range(16)] + [(0, 0)] * 4
+
+
+fb.setupGvar({"dot": [
+    TupleVariation({"wght": (-1, -1, 0)}, step((1, minus), (-1, round_))),
+    TupleVariation({"wght": (0, 1, 1)}, step((1, plus), (-1, round_))),
+    TupleVariation({"ROND": (-1, -1, 0)}, step((1, box(REGULAR)), (-1, round_))),
+    TupleVariation({"wght": (-1, -1, 0), "ROND": (-1, -1, 0)}, step((1, box(THIN)), (-1, box(REGULAR)), (-1, minus), (1, round_))),
+    TupleVariation({"wght": (0, 1, 1), "ROND": (-1, -1, 0)}, step((1, box(BOLD)), (-1, box(REGULAR)), (-1, plus), (1, round_))),
+]})
+addOpenTypeFeaturesFromString(fb.font, rules())
+fb.font["OS/2"].recalcUnicodeRanges(fb.font)
+
+fb.save(HERE / "omuo-speck.ttf")
+fb.font.flavor = "woff2"
+whole = io.BytesIO()
+fb.font.save(whole)
+(HERE / "omuo-speck.woff2").write_bytes(whole.getvalue())
+
+# the page that shows it all carries the font and the names inside it, so it's one file that opens anywhere
+page = HERE / "specimen.html"
+html = page.read_text(encoding="utf8")
+named = {c for _, _, c in icons}
+GROUPS = {"Latin": [(0x21, 0x250), (0x1E00, 0x1F00)], "Cyrillic": [(0x400, 0x530)], "Greek": [(0x370, 0x400)], "Signs and symbols": [(0x21, 0xC0), (0x2000, 0x2C00)]}
+letters = {name: "".join(chr(c) for a, b in spans for c in range(a, b) if c in cmap and (chr(c).isalpha() if name != "Signs and symbols" else not chr(c).isalpha() and (c not in named or c < 0x2300) and c not in (0xA0, 0x2009, 0x202F))) for name, spans in GROUPS.items()}
+styles_shown = [[t, BUNDLES[t][0] if t in BUNDLES else "Square corners"] for t in ("ss01", "ss02", "ss03")] + [[t, l, "".join(chr(c) for c, _ in g)] for t, (l, g) in sets.items()]
+for mark, value in (("STYLES", json.dumps(styles_shown, ensure_ascii=False)), ("LETTERS", json.dumps(letters, ensure_ascii=False)), ("FONT", "data:font/woff2;base64," + base64.b64encode(whole.getvalue()).decode()), ("ICONS", json.dumps([[n, chr(c)] for n, _, c in icons if n != "box"], ensure_ascii=False))):
+    html, n = re.subn(rf"/\*{mark}\*/.*?/\*END\*/", lambda _: f"/*{mark}*/{'src: url(' + value + ')' if mark == 'FONT' else value}/*END*/", html, flags=re.S)
+    assert n == 1, mark
+page.write_text(html, encoding="utf8", newline="\n")
+print(f"{len(cmap)} characters, {len(icons)} with names, {len(order)} drawings. {len(whole.getvalue()) / 1024:.0f} KB")

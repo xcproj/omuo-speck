@@ -1,0 +1,67 @@
+# omuo speck
+
+A free font made entirely of dots. Every letter sits on the same grid, and every line is one dot thick.
+
+[Try it here](https://niko.computer/things/omuo-speck), or [download it](https://github.com/xcproj/omuo-speck/releases/latest/download/omuo-speck.zip).
+
+## What's in it
+
+- 1067 characters: Latin with accents, Vietnamese, Cyrillic, Greek, and plenty of signs and arrows.
+- 78 pictures. Type a name between two colons, like `:heart:` or `:coffee:`.
+- A weight slider from 100 to 900 (`wght`) and a roundness slider from 0 to 100 (`ROND`), which turns the dots into squares.
+
+## Styles
+
+| Code | What it does |
+| --- | --- |
+| `ss01` | Hyperlegible |
+| `ss02` | Square corners |
+| `ss03` | Schoolbook |
+| `cv01` | Single-storey a (a) |
+| `cv02` | Two-storey g (g) |
+| `cv03` | Slashed zero (0) |
+| `cv04` | Dotted zero (0) |
+| `cv05` | Straight y (y) |
+| `cv06` | Plain l and I (l I) |
+| `cv07` | Serifed l and i (l i ı) |
+| `cv08` | Plain 1 (1) |
+| `cv09` | Open figures (4 6 9) |
+| `cv10` | Crossed seven (7) |
+| `cv11` | Flat-topped 3 (3) |
+| `cv12` | J with a bar (J) |
+| `cv13` | Footed d, q and u (d q u) |
+| `cv14` | Pointed Л and Д (Л Д л д) |
+| `ss20` | Music: a to g and A to G become notes on a staff |
+
+On a website:
+
+```css
+@font-face { font-family: "omuo speck"; src: url("omuo-speck.woff2") format("woff2"); font-weight: 100 900; }
+
+p { font-family: "omuo speck"; font-weight: 600; font-variation-settings: "ROND" 50; font-feature-settings: "ss01"; }
+```
+
+In other apps, look for ligatures (for the pictures) and stylistic sets. Not every app has them.
+
+## Files
+
+- `omuo-speck.ttf` to install on your computer.
+- `omuo-speck.woff2` for websites.
+- `specimen.html` shows everything. Open it in a browser.
+- `glyphs.txt` is every drawing. A `#` is a dot.
+- `make.py` turns the drawings into the font.
+
+## Add your own
+
+Draw it in `glyphs.txt`, then:
+
+```
+pip install fonttools brotli
+python make.py
+```
+
+Lines have to stay one dot thick, or it won't build. A dot standing on its own can be two by two.
+
+## Licence
+
+The [SIL Open Font License 1.1](OFL.txt). Use it for anything, including things you sell. Change it and share it, but keep the same licence, and don't sell the font by itself.
