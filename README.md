@@ -8,7 +8,8 @@ A free font made entirely of dots. Every letter sits on the same grid, and every
 
 - 1067 characters: Latin with accents, Vietnamese, Cyrillic, Greek, and plenty of signs and arrows.
 - 78 pictures. Type a name between two colons, like `:heart:` or `:coffee:`.
-- A weight slider from 100 to 900 (`wght`) and a roundness slider from 0 to 100 (`ROND`), which turns the dots into squares.
+- Six weights: Thin, Light, Regular, Medium, Bold and Black.
+- An adjustable version with a weight slider from 100 to 900 (`wght`) and a roundness slider from 0 to 100 (`ROND`), which turns the dots into squares.
 
 ## Styles
 
@@ -36,17 +37,19 @@ A free font made entirely of dots. Every letter sits on the same grid, and every
 On a website:
 
 ```css
-@font-face { font-family: "omuo speck"; src: url("omuo-speck.woff2") format("woff2"); font-weight: 100 900; }
+@font-face { font-family: "omuo speck"; src: url("omuo-speck-Regular.woff2") format("woff2"); font-weight: 400; }
+@font-face { font-family: "omuo speck"; src: url("omuo-speck-Bold.woff2") format("woff2"); font-weight: 700; }
 
-p { font-family: "omuo speck"; font-weight: 600; font-variation-settings: "ROND" 50; font-feature-settings: "ss01"; }
+p { font-family: "omuo speck"; font-weight: 700; font-feature-settings: "ss01"; }
 ```
 
 In other apps, look for ligatures (for the pictures) and stylistic sets. Not every app has them.
 
 ## Files
 
-- `omuo-speck.ttf` to install on your computer.
-- `omuo-speck.woff2` for websites.
+- `fonts/` has the six weights to install on your computer.
+- `web/` has the same six for websites.
+- `adjustable/` has the one with the sliders. iPhones draw it at its thinnest whatever you ask for, and Macs may too, so use the six weights if it has to look right everywhere.
 - `specimen.html` shows everything. Open it in a browser.
 - `glyphs.txt` is every drawing. A `#` is a dot.
 - `make.py` turns the drawings into the font.

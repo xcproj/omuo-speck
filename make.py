@@ -5,9 +5,11 @@ axis is one dot that grows, and the file stays tiny.
 """
 
 import base64
+import gzip
 import io
 import json
 import re
+import struct
 import unicodedata
 from pathlib import Path
 
@@ -15,12 +17,15 @@ from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTFont, newTable
+from fontTools.ttLib.tables._g_l_y_f import Glyph
 from fontTools.ttLib.tables.ttProgram import Program
 from fontTools.ttLib.tables.TupleVariation import TupleVariation
+from fontTools.varLib import instancer
 
 HERE = Path(__file__).parent
 CELL, TOP = 100, 6  # one step of the grid, and the row that capitals reach
 THIN, REGULAR, BOLD = 28, 46, 56  # how big the dot is at each weight
+WEIGHTS = {"Thin": 100, "Light": 250, "Regular": 400, "Medium": 500, "Bold": 700, "Black": 900}
 SPECK = 17  # the only smaller dots, for the lines of a staff
 
 
@@ -369,14 +374,15 @@ fb.setupHorizontalMetrics({g: (widths[g], getattr(fb.font["glyf"][g], "xMin", 0)
 # before old Windows apps cut it off, and bit 7 of fsSelection keeps everyone else from using them, so it looks the same everywhere.
 fb.setupHorizontalHeader(ascent=950, descent=-250)
 fb.setupNameTable({
-    "familyName": "omuo speck", "styleName": "Regular", "uniqueFontIdentifier": "omuo speck 1.0",
-    "fullName": "omuo speck", "psName": "OmuoSpeck-Regular", "version": "Version 1.000",
+    "familyName": "omuo speck Variable", "styleName": "Regular", "uniqueFontIdentifier": "omuo speck Variable 1.1",
+    "fullName": "omuo speck Variable", "psName": "OmuoSpeckVariable-Regular", "version": "Version 1.100",
     "copyright": "Copyright 2026 Niko (https://niko.computer)", "manufacturer": "omuo", "designer": "Niko",
     "vendorURL": "https://niko.computer/things/omuo-speck", "designerURL": "https://niko.computer",
     "licenseDescription": "This Font Software is licensed under the SIL Open Font License, Version 1.1.", "licenseInfoURL": "https://openfontlicense.org",
 })
 fb.setupOS2(version=4, fsSelection=0x40 | 0x80, sTypoAscender=950, sTypoDescender=-250, sTypoLineGap=0, usWinAscent=1500, usWinDescent=500, sCapHeight=700, sxHeight=500, usWeightClass=400, fsType=0)
 fb.setupPost()
+fb.font["head"].fontRevision = 1.1
 
 # Leave the dots exactly where they are drawn. Without this, browsers nudge whole rows on to the nearest pixel and the gaps come out uneven.
 for g in fb.font["glyf"].glyphs.values():
@@ -390,7 +396,7 @@ fb.font["maxp"].maxStackElements = 8  # room for the little program above
 gasp = fb.font["gasp"] = newTable("gasp")
 gasp.version, gasp.gaspRange = 1, {0xFFFF: 0x000A}
 fb.setupFvar([("wght", 100, 400, 900, "Weight"), ("ROND", 0, 100, 100, "Roundness")], [
-    {"location": {"wght": w, "ROND": 100}, "stylename": n} for n, w in (("Thin", 100), ("Light", 250), ("Regular", 400), ("Medium", 500), ("Bold", 700), ("Black", 900))])
+    {"location": {"wght": w, "ROND": 100}, "stylename": n} for n, w in WEIGHTS.items()])
 
 
 def box(radius):
@@ -418,11 +424,54 @@ fb.setupGvar({"dot": [
 addOpenTypeFeaturesFromString(fb.font, rules())
 fb.font["OS/2"].recalcUnicodeRanges(fb.font)
 
-fb.save(HERE / "omuo-speck.ttf")
+for folder in ("fonts", "web", "adjustable"):
+    (HERE / folder).mkdir(exist_ok=True)
+adjustable = HERE / "adjustable" / "omuo-speck.ttf"
+fb.save(adjustable)
 fb.font.flavor = "woff2"
-whole = io.BytesIO()
-fb.font.save(whole)
-(HERE / "omuo-speck.woff2").write_bytes(whole.getvalue())
+fb.font.save(adjustable.with_suffix(".woff2"))
+
+
+def plain_font(label, weight):
+    """one weight on its own. iPhones draw the adjustable font at its thinnest whatever weight they're asked for, and these always work"""
+    font = instancer.instantiateVariableFont(TTFont(adjustable), {"wght": weight, "ROND": 100})
+    basic = label in ("Regular", "Bold")  # old apps only know these two, so the others look like families of their own to them
+    names = {1: "omuo speck" if basic else f"omuo speck {label}", 2: label if basic else "Regular", 3: f"omuo speck {label} 1.1", 4: f"omuo speck {label}", 6: f"OmuoSpeck-{label}"}
+    if not basic:
+        names |= {16: "omuo speck", 17: label}
+    for n in (1, 2, 3, 4, 6, 16, 17, 25):
+        font["name"].removeNames(nameID=n)
+    for n, text in names.items():
+        font["name"].setName(text, n, 3, 1, 0x409)
+        font["name"].setName(text, n, 1, 0, 0)
+    bold = label == "Bold"
+    font["OS/2"].usWeightClass, font["OS/2"].fsSelection, font["head"].macStyle = weight, 0x80 | (0x20 if bold else 0x40), int(bold)
+    return font
+
+
+for label, weight in WEIGHTS.items():
+    font = plain_font(label, weight)
+    font.save(HERE / "fonts" / f"omuo-speck-{label}.ttf")
+    font.flavor = "woff2"
+    font.save(HERE / "web" / f"omuo-speck-{label}.woff2")
+whole = (HERE / "web" / "omuo-speck-Regular.woff2").read_bytes()
+
+# A plain font for pages with sliders. The page writes a new dot over the old one, so any weight and roundness works in every browser.
+# The dot is stored at full length, so another always fits in the same 96 bytes.
+font = plain_font("Black", 900)  # the biggest dot, so every letter's box has room for it
+font.recalcBBoxes, font["glyf"].padding = False, 4
+shape_ = disc(BOLD)
+flat = [(b[0] - a[0], b[1] - a[1]) for a, b in zip([(0, 0), *shape_.coordinates], shape_.coordinates)]
+flags = bytes(f & 1 for f in shape_.flags)
+font["glyf"]["dot"] = Glyph(struct.pack(">5hHH", 1, -BOLD, -BOLD, BOLD, BOLD, 15, 0) + flags + struct.pack(">32h", *(x for x, _ in flat), *(y for _, y in flat)) + bytes(2))
+dial = io.BytesIO()
+font.save(dial)
+dial = dial.getvalue()
+tables = {dial[i:i + 4]: (i + 4, *struct.unpack(">2L", dial[i + 8:i + 16])) for i in range(12, 12 + 16 * struct.unpack(">H", dial[4:6])[0], 16)}
+start, end = TTFont(io.BytesIO(dial))["loca"][order.index("dot")], TTFont(io.BytesIO(dial))["loca"][order.index("dot") + 1]
+assert end - start == 96, end - start
+DOT = {"at": tables[b"glyf"][1] + start, "sum": tables[b"glyf"][0], "head": tables[b"head"][1] + 8, "sizes": [THIN, REGULAR, BOLD],
+       "round": [n for p in disc(1000).coordinates for n in p], "square": [round(n) for p in box(1000) for n in p]}
 
 # the page that shows it all carries the font and the names inside it, so it's one file that opens anywhere
 page = HERE / "specimen.html"
@@ -431,8 +480,8 @@ named = {c for _, _, c in icons}
 GROUPS = {"Latin": [(0x21, 0x250), (0x1E00, 0x1F00)], "Cyrillic": [(0x400, 0x530)], "Greek": [(0x370, 0x400)], "Signs and symbols": [(0x21, 0xC0), (0x2000, 0x2C00)]}
 letters = {name: "".join(chr(c) for a, b in spans for c in range(a, b) if c in cmap and (chr(c).isalpha() if name != "Signs and symbols" else not chr(c).isalpha() and (c not in named or c < 0x2300) and c not in (0xA0, 0x2009, 0x202F))) for name, spans in GROUPS.items()}
 styles_shown = [[t, BUNDLES[t][0] if t in BUNDLES else "Square corners"] for t in ("ss01", "ss02", "ss03")] + [[t, l, "".join(chr(c) for c, _ in g)] for t, (l, g) in sets.items()]
-for mark, value in (("STYLES", json.dumps(styles_shown, ensure_ascii=False)), ("LETTERS", json.dumps(letters, ensure_ascii=False)), ("FONT", "data:font/woff2;base64," + base64.b64encode(whole.getvalue()).decode()), ("ICONS", json.dumps([[n, chr(c)] for n, _, c in icons if n != "box"], ensure_ascii=False))):
+for mark, value in (("STYLES", json.dumps(styles_shown, ensure_ascii=False)), ("LETTERS", json.dumps(letters, ensure_ascii=False)), ("FONT", "data:font/woff2;base64," + base64.b64encode(whole).decode()), ("DOT", json.dumps(DOT)), ("DIAL", json.dumps(base64.b64encode(gzip.compress(dial, 9, mtime=0)).decode())), ("ICONS", json.dumps([[n, chr(c)] for n, _, c in icons if n != "box"], ensure_ascii=False))):
     html, n = re.subn(rf"/\*{mark}\*/.*?/\*END\*/", lambda _: f"/*{mark}*/{'src: url(' + value + ')' if mark == 'FONT' else value}/*END*/", html, flags=re.S)
     assert n == 1, mark
 page.write_text(html, encoding="utf8", newline="\n")
-print(f"{len(cmap)} characters, {len(icons)} with names, {len(order)} drawings. {len(whole.getvalue()) / 1024:.0f} KB")
+print(f"{len(cmap)} characters, {len(icons)} with names, {len(order)} drawings. {len(whole) / 1024:.0f} KB")
