@@ -214,7 +214,7 @@ for code, up in low.items():
 for i in range(1, 9):  # little bars that climb, for drawing charts in a line of text
     put(f"u{0x2580 + i:04X}", [(x, y) for x in range(3) for y in range(i)], 4)
     cmap[0x2580 + i] = f"u{0x2580 + i:04X}"
-for code, other in {0xB5: 0x3BC, 0x2010: 0x2D, 0x2011: 0x2D, 0x2126: 0x3A9, 0x2219: 0xB7, 0x2009: 32, 0x202F: 32}.items():
+for code, other in {0xB5: 0x3BC, 0x2010: 0x2D, 0x2011: 0x2D, 0x2012: 0x2013, 0x2032: 0x27, 0x2033: 0x22, 0x2126: 0x3A9, 0x2219: 0xB7, 0x2009: 32, 0x202F: 32}.items():
     cmap.setdefault(code, cmap[other])
 
 # accents typed on their own after a letter: every Cyrillic vowel, and r, gets a proper joined shape
@@ -374,15 +374,15 @@ fb.setupHorizontalMetrics({g: (widths[g], getattr(fb.font["glyf"][g], "xMin", 0)
 # before old Windows apps cut it off, and bit 7 of fsSelection keeps everyone else from using them, so it looks the same everywhere.
 fb.setupHorizontalHeader(ascent=950, descent=-250)
 fb.setupNameTable({
-    "familyName": "omuo speck Variable", "styleName": "Regular", "uniqueFontIdentifier": "omuo speck Variable 1.1",
-    "fullName": "omuo speck Variable", "psName": "OmuoSpeckVariable-Regular", "version": "Version 1.100",
+    "familyName": "omuo speck Variable", "styleName": "Regular", "uniqueFontIdentifier": "omuo speck Variable 1.2",
+    "fullName": "omuo speck Variable", "psName": "OmuoSpeckVariable-Regular", "version": "Version 1.200",
     "copyright": "Copyright 2026 Niko (https://niko.computer)", "manufacturer": "omuo", "designer": "Niko",
     "vendorURL": "https://niko.computer/things/omuo-speck", "designerURL": "https://niko.computer",
     "licenseDescription": "This Font Software is licensed under the SIL Open Font License, Version 1.1.", "licenseInfoURL": "https://openfontlicense.org",
 })
 fb.setupOS2(version=4, fsSelection=0x40 | 0x80, sTypoAscender=950, sTypoDescender=-250, sTypoLineGap=0, usWinAscent=1500, usWinDescent=500, sCapHeight=700, sxHeight=500, usWeightClass=400, fsType=0)
 fb.setupPost()
-fb.font["head"].fontRevision = 1.1
+fb.font["head"].fontRevision = 1.2
 
 # Leave the dots exactly where they are drawn. Without this, browsers nudge whole rows on to the nearest pixel and the gaps come out uneven.
 for g in fb.font["glyf"].glyphs.values():
@@ -436,7 +436,7 @@ def plain_font(label, weight):
     """one weight on its own. iPhones draw the adjustable font at its thinnest whatever weight they're asked for, and these always work"""
     font = instancer.instantiateVariableFont(TTFont(adjustable), {"wght": weight, "ROND": 100})
     basic = label in ("Regular", "Bold")  # old apps only know these two, so the others look like families of their own to them
-    names = {1: "omuo speck" if basic else f"omuo speck {label}", 2: label if basic else "Regular", 3: f"omuo speck {label} 1.1", 4: f"omuo speck {label}", 6: f"OmuoSpeck-{label}"}
+    names = {1: "omuo speck" if basic else f"omuo speck {label}", 2: label if basic else "Regular", 3: f"omuo speck {label} 1.2", 4: f"omuo speck {label}", 6: f"OmuoSpeck-{label}"}
     if not basic:
         names |= {16: "omuo speck", 17: label}
     for n in (1, 2, 3, 4, 6, 16, 17, 25):

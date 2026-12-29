@@ -6,8 +6,8 @@ A free font made entirely of dots. Every letter sits on the same grid, and every
 
 ## What's in it
 
-- 1067 characters: Latin with accents, Vietnamese, Cyrillic, Greek, and plenty of signs and arrows.
-- 78 pictures. Type a name between two colons, like `:heart:` or `:coffee:`.
+- 1135 characters: Latin with accents, Vietnamese, Cyrillic, Greek, and plenty of signs and arrows.
+- 130 pictures and symbols with names, including the keys on Mac, Windows and Linux keyboards. Type a name between two colons, like `:heart:` or `:coffee:`.
 - Six weights: Thin, Light, Regular, Medium, Bold and Black.
 - An adjustable version with a weight slider from 100 to 900 (`wght`) and a roundness slider from 0 to 100 (`ROND`), which turns the dots into squares.
 
