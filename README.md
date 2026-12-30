@@ -6,7 +6,8 @@ A free font made entirely of dots. Every letter sits on the same grid, and every
 
 ## What's in it
 
-- 1135 characters: Latin with accents, Vietnamese, Cyrillic, Greek, and plenty of signs and arrows.
+- 1948 characters: Latin with accents, Vietnamese, Cyrillic, Greek, Hebrew, Canadian syllabics, and plenty of signs, currencies and arrows.
+- 709 syllabics, for Inuktitut, Cree, Ojibwe, Naskapi, Dene, Carrier and Blackfoot, and extra Latin letters for Salish and Dene languages, Hausa, Fula, Ewe, Akan and Khoisan languages. Not here yet: the 16 newest syllabics (most of them for Natsilingmiutut) and Hebrew vowel points.
 - 130 pictures and symbols with names, including the keys on Mac, Windows and Linux keyboards. Type a name between two colons, like `:heart:` or `:coffee:`.
 - Seven weights: Thin, Light, Regular, Medium, Bold, Black and Extra Black, each with an italic.
 - The italics lean, and a, e, f and k (and г, д, и, п and т) change shape. Pictures, arrows and music stay upright.
@@ -70,6 +71,7 @@ In other apps, look for ligatures (for the pictures) and stylistic sets. Not eve
 - `adjustable/` has the one with the sliders. iPhones draw it at its thinnest whatever you ask for, and Macs may too, so use the ready-made ones if it has to look right everywhere.
 - `specimen.html` shows everything. Open it in a browser.
 - `glyphs.txt` is every drawing. A `#` is a dot.
+- `syllabics.py` has the drawings for Canadian syllabics. Each shape is drawn once and turned to make the rest.
 - `make.py` turns the drawings into the font.
 
 ## Add your own

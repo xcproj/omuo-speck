@@ -24,6 +24,8 @@ from fontTools.ttLib.tables.TupleVariation import TupleVariation
 from fontTools.varLib import instancer
 from fontTools.varLib.featureVars import addFeatureVariations
 
+import syllabics
+
 HERE = Path(__file__).parent
 CELL, TOP = 100, 6  # one step of the grid, and the row that capitals reach
 THIN, REGULAR, BLACK, EXTRA = 28, 46, 56, 71  # how big the dot is at 100, 400, 900 and 1000. The last two are big enough to overlap
@@ -131,6 +133,7 @@ ABOVE = {
     0x303: (".##.# #..#.", 0, ".#.# #.#.", 0), 0x304: ("###", 0, "####", 0), 0x306: ("#...# .###.", 0, "#..# #..# .##.", 0),
     0x307: ("#", 0, "#", .5), 0x308: ("#.#", 0, "#..#", 0), 0x309: ("##. ..# .#.", 0, "##. ..# .#.", .5),
     0x30A: (".#. #.# .#.", 0, ".##. #..# .##.", 0), 0x30B: ("#.# #.#", 1, "#.# #.#", .5), 0x30C: ("#.# .#.", 0, "#..# .##.", 0),
+    0x313: ("## .# #.", 0, "## .# #.", 0),
     0x30F: ("#.#. .#.#", -.5, "#.#. .#.#", 0), 0x311: (".###. #...#", 0, ".##. #..# #..#", 0),
 }
 BELOW = {0x323: ("#", 0, 2), 0x326: (".# #.", 0, 2), 0x327: (".#. ..# ##.", 0, 1), 0x324: ("#.#", 0, 2), 0x331: ("###", 0, 2), 0x32E: ("#.# .#.", 0, 2)}
@@ -145,9 +148,9 @@ def accent(base, mark):
     """base is (dots, width). Gives the same back with the mark on, or None if there's no such mark"""
     dots, width = set(base[0]), base[1]
     top, low, char = max(y for _, y in dots), min(y for _, y in dots), base[2]
-    if mark == 0x30C and char in "dtlL":  # d, t and l wear theirs as a tick at the side
+    if mark == 0x30C and char and char in "dtlL":  # d, t and l wear theirs as a tick at the side
         dots |= {(width + 1, 6), (width + 1, 5)}
-    elif mark == 0x327 and char in "gkKlLnNrRG":  # and these a comma instead of a cedilla
+    elif mark == 0x327 and char and char in "gkKlLnNrRG":  # and these a comma instead of a cedilla
         dots |= {(2, top + 2), (3, top + 3)} if char == "g" else {(width // 2, -2), (width // 2 - 1, -3)}
     elif mark == 0x328:  # an ogonek hangs from the right foot
         x = (min if char in "iI" else max)(x for x, y in dots if y == 0)
@@ -209,6 +212,9 @@ for pair, base in {"Ққ": "Кк", "Ңң": "Нн", "Ҳҳ": "Хх", "Ҷҷ": "Чч
         cmap[ord(char)], shape[ord(char)] = f"u{ord(char):04X}", got
 
 # the ones that are other characters in a new place
+for code, (dots, width) in syllabics.build().items():
+    put(f"u{code:04X}", dots, width + 1)
+    cmap[code] = f"u{code:04X}"
 low = {0x2080 + i: c for i, c in enumerate([0x2070, 0xB9, 0xB2, 0xB3] + list(range(0x2074, 0x207A)))}
 for code, up in low.items():
     dots, width = [(x, y - 4) for x, y in shape[up][0]], shape[up][1]
@@ -317,7 +323,8 @@ def squared(dots):
 
 
 swap = swaps["ss02"] = {}
-letters = {cmap[c] for c in cmap if chr(c).isalnum()} | set(joined.values())
+# not in Hebrew or syllabics, where a square corner can make it a different letter
+letters = {cmap[c] for c in cmap if chr(c).isalnum() and (c < 0x530 or 0x1E00 <= c)} | set(joined.values())
 for g in sorted(letters | {new for old in list(swaps.values()) for new in old.values()}):
     dots, width = made[g]
     if more := squared(dots):
@@ -371,7 +378,7 @@ def plain(label):
 
 # letters, numbers and punctuation can lean. Pictures, arrows and music stay upright, and are made of a dot of their own that never does
 def leans(code):
-    return (code < 0x2190 and code not in (0xA9, 0xAE, 0x2122)) or 0x2150 <= code < 0x2160
+    return code in (0x2C65, 0x2C66) or (code < 0x2190 and code not in (0xA9, 0xAE, 0x2122)) or 0x2150 <= code < 0x2160
 
 
 upright = ({g for c, g in cmap.items() if not leans(c)} | set(staff.values()) | {".notdef"}) - {g for c, g in cmap.items() if leans(c)}
@@ -395,15 +402,15 @@ fb.setupHorizontalMetrics({g: (widths[g], getattr(fb.font["glyf"][g], "xMin", 0)
 # before old Windows apps cut it off, and bit 7 of fsSelection keeps everyone else from using them, so it looks the same everywhere.
 fb.setupHorizontalHeader(ascent=950, descent=-250)
 fb.setupNameTable({
-    "familyName": "omuo speck Variable", "styleName": "Regular", "uniqueFontIdentifier": "omuo speck Variable 1.3",
-    "fullName": "omuo speck Variable", "psName": "OmuoSpeckVariable-Regular", "version": "Version 1.300",
+    "familyName": "omuo speck Variable", "styleName": "Regular", "uniqueFontIdentifier": "omuo speck Variable 1.4",
+    "fullName": "omuo speck Variable", "psName": "OmuoSpeckVariable-Regular", "version": "Version 1.400",
     "copyright": "Copyright 2026 Niko (https://niko.computer)", "manufacturer": "omuo", "designer": "Niko",
     "vendorURL": "https://niko.computer/things/omuo-speck", "designerURL": "https://niko.computer",
     "licenseDescription": "This Font Software is licensed under the SIL Open Font License, Version 1.1.", "licenseInfoURL": "https://openfontlicense.org",
 })
 fb.setupOS2(version=4, fsSelection=0x40 | 0x80, sTypoAscender=950, sTypoDescender=-250, sTypoLineGap=0, usWinAscent=1500, usWinDescent=500, sCapHeight=700, sxHeight=500, usWeightClass=400, fsType=0)
 fb.setupPost()
-fb.font["head"].fontRevision = 1.3
+fb.font["head"].fontRevision = 1.4
 
 # Leave the dots exactly where they are drawn. Without this, browsers nudge whole rows on to the nearest pixel and the gaps come out uneven.
 for g in fb.font["glyf"].glyphs.values():
@@ -491,7 +498,7 @@ def plain_font(label, weight, italic=False):
         font["post"].italicAngle, font["hhea"].caretSlopeRise, font["hhea"].caretSlopeRun = -ITALIC, 1000, round(1000 * SLANT * ITALIC / 20)
     basic = label in ("Regular", "Bold")  # old apps only know these two, so the others look like families of their own to them
     whole_label = f"{label} Italic".replace("Regular ", "") if italic else label
-    names = {1: "omuo speck" if basic else f"omuo speck {label}", 2: whole_label if basic else "Italic" if italic else "Regular", 3: f"omuo speck {whole_label} 1.3", 4: f"omuo speck {whole_label}", 6: f"OmuoSpeck-{whole_label.replace(' ', '')}"}
+    names = {1: "omuo speck" if basic else f"omuo speck {label}", 2: whole_label if basic else "Italic" if italic else "Regular", 3: f"omuo speck {whole_label} 1.4", 4: f"omuo speck {whole_label}", 6: f"OmuoSpeck-{whole_label.replace(' ', '')}"}
     if not basic:
         names |= {16: "omuo speck", 17: whole_label}
     for n in (1, 2, 3, 4, 6, 16, 17, 25):
@@ -532,7 +539,7 @@ DOT = {"at": [tables[b"glyf"][1] + start, tables[b"glyf"][1] + start + 96], "lea
 page = HERE / "specimen.html"
 html = page.read_text(encoding="utf8")
 named = {c for _, _, c in icons}
-GROUPS = {"Latin": [(0x21, 0x250), (0x1E00, 0x1F00)], "Cyrillic": [(0x400, 0x530)], "Greek": [(0x370, 0x400)], "Signs and symbols": [(0x21, 0xC0), (0x2000, 0x2C00)]}
+GROUPS = {"Latin": [(0x21, 0x300), (0x1E00, 0x1F00), (0x2C65, 0x2C67)], "Cyrillic": [(0x400, 0x530)], "Greek": [(0x370, 0x400)], "Hebrew": [(0x590, 0x600)], "Canadian syllabics": [(0x1400, 0x1680), (0x18B0, 0x1900)], "Signs and symbols": [(0x21, 0xC0), (0x2000, 0x2C00)]}
 letters = {name: "".join(chr(c) for a, b in spans for c in range(a, b) if c in cmap and (chr(c).isalpha() if name != "Signs and symbols" else not chr(c).isalpha() and (c not in named or c < 0x2300) and c not in (0xA0, 0x2009, 0x202F))) for name, spans in GROUPS.items()}
 styles_shown = [[t, BUNDLES[t][0] if t in BUNDLES else "Square corners"] for t in ("ss01", "ss02", "ss03", "ss05")] + [[t, l, "".join(chr(c) for c, _ in g)] for t, (l, g) in sets.items() if t != "ss04"]
 for mark, value in (("STYLES", json.dumps(styles_shown, ensure_ascii=False)), ("LETTERS", json.dumps(letters, ensure_ascii=False)), ("FONT", "data:font/woff2;base64," + base64.b64encode(whole).decode()), ("DOT", json.dumps(DOT)), ("DIAL", json.dumps(base64.b64encode(gzip.compress(dial, 9, mtime=0)).decode())), ("ICONS", json.dumps([[n, chr(c)] for n, _, c in icons if n != "box"], ensure_ascii=False))):
