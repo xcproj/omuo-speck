@@ -244,18 +244,29 @@ for (code, form), (dots, width, joins) in arabic.build().items():
         arab[form][f"u{code:04X}"] = name
     else:
         cmap[code] = name
-signs = {}
+FORMS = {"start": "", "middle": "", "end": ""}  # the characters that ask for one shape of a letter
+for code in range(0xFB50, 0xFEFD):
+    kind, *parts = unicodedata.decomposition(chr(code)).split() or [""]
+    parts, form = tuple(int(c, 16) for c in parts), {"<initial>": "init", "<medial>": "medi", "<final>": "fina"}.get(kind)
+    name = "u" + "_".join(f"{c:04X}" for c in parts) + (f".{form}" if form else "")
+    if (form or len(parts) == 2 and kind == "<isolated>") and name in made:
+        cmap[code] = name
+        if form:
+            FORMS[{"init": "start", "medi": "middle", "fina": "end"}[form]] += chr(code)
+signs, middle = {}, {}  # the vowel signs, and which column of each goes over the middle of a letter
 for up, table in ((True, arabic.OVER), (False, arabic.UNDER)):
     for code, rows in table.items():
         rows = rows.split("/")
         signs[f"u{code:04X}"] = up
         cmap[code] = f"u{code:04X}"
-        put(cmap[code], [(x - len(rows[0]) // 2, (len(rows) - 1 - y) if up else -y) for y, r in enumerate(rows) for x, c in enumerate(r) if c == "#"], 0)
+        middle[cmap[code]] = len(rows[0]) // 2
+        put(cmap[code], [(x, (len(rows) - 1 - y) if up else -y) for y, r in enumerate(rows) for x, c in enumerate(r) if c == "#"], 0)
 shadda = made["u0651"][0]
 stacks = {}  # a shadda and the vowel over it
 for code in (0x64E, 0x64F, 0x64B, 0x64C, 0x670):
     stacks[code] = f"u0651_{code:04X}"
-    put(stacks[code], shadda | {(x, y + 3) for x, y in made[f"u{code:04X}"][0]}, 0)
+    mid = middle[stacks[code]] = max(middle["u0651"], middle[f"u{code:04X}"])
+    put(stacks[code], {(x + mid - middle["u0651"], y) for x, y in shadda} | {(x + mid - middle[f"u{code:04X}"], y + 3) for x, y in made[f"u{code:04X}"][0]}, 0)
     signs[stacks[code]] = True
 low = {0x2080 + i: c for i, c in enumerate([0x2070, 0xB9, 0xB2, 0xB3] + list(range(0x2074, 0x207A)))}
 for code, up in low.items():
@@ -289,35 +300,26 @@ for base, table in ((0xE00, SEA), (0xE80, {**{k: v for k, v in SEA.items() if k 
     for part, text in table.items():
         rows, name = text.split(), f"u{base + part:04X}"
         kind = "under" if part in (0x38, 0x39, 0x3A, 0x3C) else "tone" if part in (0x48, 0x49, 0x4A, 0x4B, 0x4C, 0x4E) else "over"
-        dots = spots(rows, -1 - len(rows[0]), -2 if kind == "under" else 6 + len(rows))
-        put(name, dots, 0)
+        put(name, spots(rows, 0, -2 if kind == "under" else 6 + len(rows)), 0)
         cmap[base + part] = name
-        sea[kind].append(name)
-        if kind == "under":
-            put(f"{name}.low", [(x, y - 2) for x, y in dots], 0)  # under a letter that has a tail
-        else:
-            put(f"{name}.left", [(x - 2, y) for x, y in dots], 0)  # beside a letter with a tall right side
-        if kind == "tone":
-            put(f"{name}.high", [(x, y + 4) for x, y in dots], 0)  # over a vowel
-            put(f"{name}.highleft", [(x - 2, y + 4) for x, y in dots], 0)
+        sea[kind].append((name, len(rows[0])))
 for am, aa, ring in ((0xE33, 0xE32, 0xE4D), (0xEB3, 0xEB2, 0xECD)):  # the ring goes over the letter before
-    put(f"u{am:04X}", set(shape[aa][0]) | made[f"u{ring:04X}"][0], 5)
+    put(f"u{am:04X}", set(shape[aa][0]) | {(x - 4, y) for x, y in made[f"u{ring:04X}"][0]}, 5)
     cmap[am] = f"u{am:04X}"
 TALL, TAILS = [0xE1B, 0xE1D, 0xE1F, 0xE2C, 0xE9B, 0xE9D, 0xE9F, 0xEA2], [0xE0D, 0xE0E, 0xE0F, 0xE10, 0xE24, 0xE26, 0xE8A, 0xE96]
 
 
 def sea_rules():
-    """which place each mark takes, from the letter and marks before it"""
-    group = lambda names: "[" + " ".join(names) + "]"
-    tall, tails, over = group(cmap[c] for c in TALL), group(cmap[c] for c in TAILS), sea["over"]
-    left, under = [f"{g}.left" for g in over], sea["under"]
-    out = [f"lookup {to} {{ {' '.join(f'sub {g} by {g}.{to};' for g in names)} }} {to};" for to, names in (("low", under), ("left", over + sea["tone"]), ("high", sea["tone"]), ("highleft", sea["tone"]))]
-    lows = group([f"{g}.low" for g in under] + under)
-    return out + ["feature ccmp {",
-        f"  lookup SEA_FOOT {{ sub {tails} {group(under)}' lookup low; }} SEA_FOOT;",
-        f"  lookup SEA_TALL {{ sub {tall} {group(over + sea['tone'])}' lookup left; sub {tall} {lows} {group(over + sea['tone'])}' lookup left; }} SEA_TALL;",
-        f"  lookup SEA_TONE {{ sub {group(left)} {group(sea['tone'])}' lookup highleft; sub {group(over)} {group(sea['tone'])}' lookup high; sub {group(sea['tone'])}' lookup high [u0E33 u0EB3]; }} SEA_TONE;",
-        "} ccmp;"]
+    """a mark goes to the right side of its letter, further left if the letter is tall there, and a tone goes over a vowel"""
+    out = [f"markClass {g} <anchor {w * CELL} 0> @{'SEA_FOOT' if kind == 'under' else 'SEA_TOP'};" for kind, marks in sea.items() for g, w in marks]
+    out += ["feature mark {", "  lookup SEA_MARKS {"]
+    for code, (dots, width) in shape.items():
+        if 0xE01 <= code <= 0xE2E or 0xE81 <= code <= 0xEAE or code in (0xEDC, 0xEDD):
+            out.append(f"    pos base {cmap[code]} <anchor {(width - 2 * (code in TALL)) * CELL} 0> mark @SEA_TOP <anchor {width * CELL} {-200 if code in TAILS else 0}> mark @SEA_FOOT;")
+    out += ["  } SEA_MARKS;", "} mark;", "feature mkmk {", "  lookup SEA_STACK {"]
+    out += [f"    pos mark {g} <anchor {w * CELL} 400> mark @SEA_TOP;" for g, w in sea["over"]]
+    tones = " ".join(g for g, _ in sea["tone"])
+    return out + ["  } SEA_STACK;", f"  lookup SEA_AM {{ pos [{tones}]' <0 400 0 0> [u0E33 u0EB3]; }} SEA_AM;", "} mkmk;"]
 
 
 # accents typed on their own after a letter: every Cyrillic vowel, and r, gets a proper joined shape
@@ -439,7 +441,6 @@ def rules():
     out += sorted({f"  sub {cmap[c]} {loose[m]} by {g};" for (c, m), g in joined.items()})
     out += [f"  sub u0651 u{c:04X} by {g};" for c, g in stacks.items()] + [f"  sub u{c:04X} u0651 by {g};" for c, g in stacks.items()]
     out += ["} ccmp;"]
-    out += sea_rules()
     for form, swap in arab.items():
         out += [f"feature {form} {{", *(f"  sub {a} by {b};" for a, b in swap.items()), f"}} {form};"]
     out += ["feature rlig {", "  lookupflag IgnoreMarks;"]
@@ -452,11 +453,11 @@ def rules():
             x = (width - 5) // 2 * CELL
             tops.append(f"  pos base {cmap[code]} <anchor {x} {(max(y for _, y in dots) - 4) * CELL}> mark @TOP <anchor {x} {min(0, min(y for _, y in dots)) * CELL}> mark @FOOT;")
     out += [f"markClass {loose[m]} <anchor 0 0> @{'TOP' if m in ABOVE else 'FOOT'};" for m in loose]
-    out += [f"markClass {g} <anchor 0 0> @{'OVER' if up else 'UNDER'};" for g, up in signs.items()]
+    out += [f"markClass {g} <anchor {middle[g] * CELL} 0> @{'OVER' if up else 'UNDER'};" for g, up in signs.items()]
     tops += ["  lookup arab_marks {"]
     tops += [f"    pos base {g} <anchor {x * CELL} {(top + 2) * CELL}> mark @OVER <anchor {x * CELL} {(foot - 2) * CELL}> mark @UNDER;" for g, (x, top, foot) in over.items()]
     tops += ["  } arab_marks;"]
-    out += ["feature mark {", *tops, "} mark;", *styles()]
+    out += ["feature mark {", *tops, "} mark;", *sea_rules(), *styles()]
     out += ["feature ss20 {", '  featureNames { name "Music"; };']
     out += [f"  sub {letters[c]} by {g};" for c, g in staff.items()]
     return "\n".join(out + ["} ss20;"])
@@ -652,7 +653,13 @@ dial = dial.getvalue()
 tables = {dial[i:i + 4]: (i + 4, *struct.unpack(">2L", dial[i + 8:i + 16])) for i in range(12, 12 + 16 * struct.unpack(">H", dial[4:6])[0], 16)}
 start, end = TTFont(io.BytesIO(dial))["loca"][order.index("dot")], TTFont(io.BytesIO(dial))["loca"][order.index("speck")]
 assert end - start == 192, end - start
-DOT = {"at": [tables[b"glyf"][1] + start, tables[b"glyf"][1] + start + 96], "leaning": [len(first), len(first) + len(leaning) + MINE], "mine": [len(first) + len(leaning), MINE], "slant": round(SLANT, 5), "sum": tables[b"glyf"][0], "head": tables[b"head"][1] + 8, "sizes": [THIN, REGULAR, BLACK, EXTRA],
+ids = sorted(order.index(g) for g in holds)
+runs = [[a, a + 1] for a in ids if a - 1 not in ids]
+for run in runs:
+    while run[1] in ids:
+        run[1] += 1
+COUNT = len([c for c in cmap if not 0xFB50 <= c < 0xFEFD])  # those are other shapes of the same letters
+DOT = {"holds": runs, "at": [tables[b"glyf"][1] + start, tables[b"glyf"][1] + start + 96], "leaning": [len(first), len(first) + len(leaning) + MINE], "mine": [len(first) + len(leaning), MINE], "slant": round(SLANT, 5), "sum": tables[b"glyf"][0], "head": tables[b"head"][1] + 8, "sizes": [THIN, REGULAR, BLACK, EXTRA],
        "round": [n for p in disc(1000).coordinates for n in p], "square": [round(n) for p in box(1000) for n in p]}
 
 # the page that shows it all carries the font and the names inside it, so it's one file that opens anywhere
@@ -666,4 +673,4 @@ for mark, value in (("STYLES", json.dumps(styles_shown, ensure_ascii=False)), ("
     html, n = re.subn(rf"/\*{mark}\*/.*?/\*END\*/", lambda _: f"/*{mark}*/{'src: url(' + value + ')' if mark == 'FONT' else value}/*END*/", html, flags=re.S)
     assert n == 1, mark
 page.write_text(html, encoding="utf8", newline="\n")
-print(f"{len(cmap)} characters, {len(icons)} with names, {len(order)} drawings. {len(whole) / 1024:.0f} KB")
+print(f"{COUNT} characters, {len(icons)} with names, {len(order)} drawings. {len(whole) / 1024:.0f} KB")
