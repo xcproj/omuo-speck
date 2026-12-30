@@ -309,6 +309,22 @@ def build():
         over = "two" if whose == "Y-CREE " and not w else {"AAI": "ring", "AA": "dot", "II": "dot", "OO": "dot"}.get(vowel, "")
         side = "" if not w else "colon" if whose == "NASKAPI " else "right" if whose == "WEST-CREE " else "left"
         got[code] = wear(base, over, side)
+    # the newest ones, for Natsilingmiutut. H is S with a bar through its foot, and SHR is S with a hook
+    si, so = got[0x14EF], got[0x14F1]
+    hi = add(({(x + 1, y) for x, y in si[0]}, si[1] + 1), (0, 0), (2, 0))
+    ho = add(so, (2, 6), (4, 6))
+    shri = add(si, (4, 5), (5, 4))
+    shro = add(so, (-1, 1), (-2, 2))
+    got[0x11AB0], got[0x11AB2], got[0x11AB4] = hi, ho, mirror(ho)
+    got[0x11AB6], got[0x11AB8], got[0x11ABA] = shri, shro, mirror(shro)
+    for code in range(0x11AB0, 0x11ABC, 2):
+        dots, width = got[code]
+        at = sorted(x for x, y in dots if y == 6)[-1 if code < 0x11AB2 else len([x for x, y in dots if y == 6]) // 2]
+        got[code + 1] = add(got[code], (at, 8))
+    z = {(x, y) for x in range(5) for y in (0, 6)} | {(4, 5), (3, 4), (2, 3), (1, 2), (0, 1)}, 5
+    n = {(x, y) for x in (0, 5) for y in range(7)} | {(1, 5), (2, 4), (3, 3), (3, 2), (4, 1)}, 6
+    got[0x11ABC], got[0x11ABD], got[0x11ABE], got[0x11ABF] = z, mirror(z), n, mirror(n)
+    got[0x1400] = {(0, 4), (1, 4), (2, 4), (0, 2), (1, 2), (2, 2)}, 3  # the hyphen
     return {c: (sorted(d), w) for c, (d, w) in sorted(got.items())}
 
 

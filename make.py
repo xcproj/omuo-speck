@@ -9,6 +9,7 @@ import gzip
 import io
 import json
 import math
+import multiprocessing
 import re
 import struct
 import unicodedata
@@ -24,6 +25,7 @@ from fontTools.ttLib.tables.TupleVariation import TupleVariation
 from fontTools.varLib import instancer
 from fontTools.varLib.featureVars import addFeatureVariations
 
+import arabic
 import syllabics
 
 HERE = Path(__file__).parent
@@ -215,6 +217,45 @@ for pair, base in {"Ққ": "Кк", "Ңң": "Нн", "Ҳҳ": "Хх", "Ҷҷ": "Чч
 for code, (dots, width) in syllabics.build().items():
     put(f"u{code:04X}", dots, width + 1)
     cmap[code] = f"u{code:04X}"
+for code in range(0x3041, 0x30FF):  # kana with two strokes, or a ring, at the top right
+    parts = unicodedata.normalize("NFD", chr(code))
+    if len(parts) == 2 and code not in cmap and ord(parts[0]) in shape:
+        dots, width = shape[ord(parts[0])]
+        put(f"u{code:04X}", {*dots} | ({(width - 2, 8), (width, 8)} if parts[1] == "\u3099" else {(width - 1, 8), (width - 2, 9), (width, 9), (width - 1, 10)}), width + 2)
+        cmap[code] = f"u{code:04X}"
+put("u3000", [], 8)
+cmap[0x3000] = "u3000"
+# Arabic: a letter that joins the one on its right has no gap there, so the line runs through
+arab, holds = {form: {} for form in arabic.FORMS[1:]}, set()  # which shape takes the place of which, and the ones that can't have a gap
+lams, over = [], {}  # lam and alef become one, and where the vowel signs go
+for (code, form), (dots, width, joins) in arabic.build().items():
+    pair = isinstance(code, tuple)
+    name = ("u" + "_".join(f"{c:04X}" for c in (code if pair else (code,)))) + (f".{form}" if form else "")
+    if name in glyphs:
+        continue
+    put(name, dots, width + (not joins))
+    over[name] = (width // 2, max(y for _, y in dots), min(0, min(y for _, y in dots)))
+    if joins:
+        holds.add(name)
+    if pair:
+        lams.append((form, code, name))
+    elif form:
+        arab[form][f"u{code:04X}"] = name
+    else:
+        cmap[code] = name
+signs = {}
+for up, table in ((True, arabic.OVER), (False, arabic.UNDER)):
+    for code, rows in table.items():
+        rows = rows.split("/")
+        signs[f"u{code:04X}"] = up
+        cmap[code] = f"u{code:04X}"
+        put(cmap[code], [(x - len(rows[0]) // 2, (len(rows) - 1 - y) if up else -y) for y, r in enumerate(rows) for x, c in enumerate(r) if c == "#"], 0)
+shadda = made["u0651"][0]
+stacks = {}  # a shadda and the vowel over it
+for code in (0x64E, 0x64F, 0x64B, 0x64C, 0x670):
+    stacks[code] = f"u0651_{code:04X}"
+    put(stacks[code], shadda | {(x, y + 3) for x, y in made[f"u{code:04X}"][0]}, 0)
+    signs[stacks[code]] = True
 low = {0x2080 + i: c for i, c in enumerate([0x2070, 0xB9, 0xB2, 0xB3] + list(range(0x2074, 0x207A)))}
 for code, up in low.items():
     dots, width = [(x, y - 4) for x, y in shape[up][0]], shape[up][1]
@@ -336,14 +377,19 @@ BUNDLES = {"ss01": ("Hyperlegible", ["cv03", "cv07", "cv10", "cv11", "cv12", "cv
 
 def rules():
     letters = {chr(c): g for c, g in cmap.items()}
-    out = ["languagesystem DFLT dflt;", "languagesystem latn dflt;", "feature liga {",
+    out = ["languagesystem DFLT dflt;", "languagesystem latn dflt;", "languagesystem arab dflt;", "feature liga {",
            "  lookup MINE useExtension { sub mine00 mine00 by mine01; } MINE;"]  # does nothing. The website points it at the names of the characters people add
     for name, gid, _ in sorted(icons, key=lambda i: -len(i[0])):
         for word in (name.lower(), name.upper()):  # so a name still works in text that's set in capitals
             out.append("  sub " + " ".join(letters[c] for c in f":{word}:") + f" by {gid};")
     out += ["} liga;", "feature ccmp {"]
     out += sorted({f"  sub {cmap[c]} {loose[m]} by {g};" for (c, m), g in joined.items()})
+    out += [f"  sub u0651 u{c:04X} by {g};" for c, g in stacks.items()] + [f"  sub u{c:04X} u0651 by {g};" for c, g in stacks.items()]
     out += ["} ccmp;"]
+    for form, swap in arab.items():
+        out += [f"feature {form} {{", *(f"  sub {a} by {b};" for a, b in swap.items()), f"}} {form};"]
+    out += ["feature rlig {", "  lookupflag IgnoreMarks;"]
+    out += [f"  sub u0644{'.medi' if form else '.init'} u{code[1]:04X}.fina by {name};" for form, code, name in lams] + ["} rlig;"]
     # any other letter: the accent finds the middle of its top, or its foot
     seen, tops, feet = set(), [], []
     for code, (dots, width) in shape.items():
@@ -352,6 +398,10 @@ def rules():
             x = (width - 5) // 2 * CELL
             tops.append(f"  pos base {cmap[code]} <anchor {x} {(max(y for _, y in dots) - 4) * CELL}> mark @TOP <anchor {x} {min(0, min(y for _, y in dots)) * CELL}> mark @FOOT;")
     out += [f"markClass {loose[m]} <anchor 0 0> @{'TOP' if m in ABOVE else 'FOOT'};" for m in loose]
+    out += [f"markClass {g} <anchor 0 0> @{'OVER' if up else 'UNDER'};" for g, up in signs.items()]
+    tops += ["  lookup arab_marks {"]
+    tops += [f"    pos base {g} <anchor {x * CELL} {(top + 2) * CELL}> mark @OVER <anchor {x * CELL} {(foot - 2) * CELL}> mark @UNDER;" for g, (x, top, foot) in over.items()]
+    tops += ["  } arab_marks;"]
     out += ["feature mark {", *tops, "} mark;", *styles()]
     out += ["feature ss20 {", '  featureNames { name "Music"; };']
     out += [f"  sub {letters[c]} by {g};" for c, g in staff.items()]
@@ -470,7 +520,7 @@ moves = {"still": grow, "dot": grow + [
 ], **{g: slide(g) for g in leaning if getattr(glyphs[g], "components", None)}}
 # The gap after a letter is one dot. This slider takes it from none to three, in hundredths of a dot. The staff has no gaps, or its lines would break
 for g in order:
-    if widths[g] and not g.startswith("staff") and g not in ("dot", "still"):
+    if widths[g] and not g.startswith("staff") and g not in ("dot", "still") and g not in holds:
         n = len(getattr(glyphs[g], "components", None) or getattr(glyphs[g], "coordinates", None) or [])
         moves.setdefault(g, [])
         moves[g] = moves[g] + [TupleVariation({"SPAC": peak}, [(0, 0)] * (n + 1) + [(by, 0), (0, 0), (0, 0)]) for peak, by in (((-1, -1, 0), -100), ((0, 1, 1), 200))]
@@ -511,11 +561,21 @@ def plain_font(label, weight, italic=False):
     return font
 
 
-for label, weight, italic in [(*w, i) for i in (False, True) for w in WEIGHTS.items()]:
+def save_one(style):
+    label, weight, italic = style
     font, file = plain_font(label, weight, italic), f"omuo-speck-{label}{'Italic' * italic}".replace(" ", "").replace("RegularItalic", "Italic")
     font.save(HERE / "fonts" / f"{file}.ttf")
     font.flavor = "woff2"
     font.save(HERE / "web" / f"{file}.woff2")
+
+
+styles_made = [(*w, i) for i in (False, True) for w in WEIGHTS.items()]
+if "fork" in multiprocessing.get_all_start_methods():  # all at once where the computer can, one by one on Windows
+    with multiprocessing.get_context("fork").Pool() as pool:
+        pool.map(save_one, styles_made, 1)
+else:
+    for one in styles_made:
+        save_one(one)
 whole = (HERE / "web" / "omuo-speck-Regular.woff2").read_bytes()
 
 # A plain font for pages with sliders. The page writes a new dot over the old one, so any weight and roundness works in every browser.
@@ -539,7 +599,7 @@ DOT = {"at": [tables[b"glyf"][1] + start, tables[b"glyf"][1] + start + 96], "lea
 page = HERE / "specimen.html"
 html = page.read_text(encoding="utf8")
 named = {c for _, _, c in icons}
-GROUPS = {"Latin": [(0x21, 0x300), (0x1E00, 0x1F00), (0x2C65, 0x2C67)], "Cyrillic": [(0x400, 0x530)], "Greek": [(0x370, 0x400)], "Hebrew": [(0x590, 0x600)], "Canadian syllabics": [(0x1400, 0x1680), (0x18B0, 0x1900)], "Signs and symbols": [(0x21, 0xC0), (0x2000, 0x2C00)]}
+GROUPS = {"Latin": [(0x21, 0x300), (0x1E00, 0x1F00), (0x2C65, 0x2C67)], "Cyrillic": [(0x400, 0x530)], "Greek": [(0x370, 0x400)], "Hebrew": [(0x590, 0x600)], "Arabic": [(0x600, 0x700)], "Georgian": [(0x10A0, 0x1100)], "Armenian": [(0x530, 0x590)], "Japanese kana": [(0x3040, 0x3100)], "Canadian syllabics": [(0x1400, 0x1680), (0x18B0, 0x1900), (0x11AB0, 0x11AC0)], "Signs and symbols": [(0x21, 0xC0), (0x2000, 0x2C00)]}
 letters = {name: "".join(chr(c) for a, b in spans for c in range(a, b) if c in cmap and (chr(c).isalpha() if name != "Signs and symbols" else not chr(c).isalpha() and (c not in named or c < 0x2300) and c not in (0xA0, 0x2009, 0x202F))) for name, spans in GROUPS.items()}
 styles_shown = [[t, BUNDLES[t][0] if t in BUNDLES else "Square corners"] for t in ("ss01", "ss02", "ss03", "ss05")] + [[t, l, "".join(chr(c) for c, _ in g)] for t, (l, g) in sets.items() if t != "ss04"]
 for mark, value in (("STYLES", json.dumps(styles_shown, ensure_ascii=False)), ("LETTERS", json.dumps(letters, ensure_ascii=False)), ("FONT", "data:font/woff2;base64," + base64.b64encode(whole).decode()), ("DOT", json.dumps(DOT)), ("DIAL", json.dumps(base64.b64encode(gzip.compress(dial, 9, mtime=0)).decode())), ("ICONS", json.dumps([[n, chr(c)] for n, _, c in icons if n != "box"], ensure_ascii=False))):

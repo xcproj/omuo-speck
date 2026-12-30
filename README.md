@@ -6,12 +6,22 @@ A free font made entirely of dots. Every letter sits on the same grid, and every
 
 ## What's in it
 
-- 1948 characters: Latin with accents, Vietnamese, Cyrillic, Greek, Hebrew, Canadian syllabics, and plenty of signs, currencies and arrows.
-- 709 syllabics, for Inuktitut, Cree, Ojibwe, Naskapi, Dene, Carrier and Blackfoot, and extra Latin letters for Salish and Dene languages, Hausa, Fula, Ewe, Akan and Khoisan languages. Not here yet: the 16 newest syllabics (most of them for Natsilingmiutut) and Hebrew vowel points.
+- 2348 characters: Latin with accents, Vietnamese, Cyrillic, Greek, Hebrew, Arabic, Persian, Urdu, Georgian, Armenian, Japanese kana, Canadian syllabics, and plenty of signs, currencies and arrows.
+- 726 syllabics, for Inuktitut, Cree, Ojibwe, Naskapi, Dene, Carrier, Blackfoot and Natsilingmiutut, and extra Latin letters for Salish and Dene languages, Hausa, Fula, Ewe, Akan and Khoisan languages.
 - 130 pictures and symbols with names, including the keys on Mac, Windows and Linux keyboards. Type a name between two colons, like `:heart:` or `:coffee:`.
 - Seven weights: Thin, Light, Regular, Medium, Bold, Black and Extra Black, each with an italic.
 - The italics lean, and a, e, f and k (and г, д, и, п and т) change shape. Pictures, arrows and music stay upright.
 - An adjustable version with four sliders: weight from 100 to 1000 (`wght`), roundness from 0 to 100 (`ROND`), which turns the dots into squares, slant from 0 to -20 (`slnt`), and spacing from -100 to 200 (`SPAC`), which is the gap between letters: none, one dot at 0, and three dots at 200. Square dots lean with the letter, so their edges line up.
+
+## Every language
+
+There are two downloads. [omuo-speck.zip](https://github.com/xcproj/omuo-speck/releases/latest/download/omuo-speck.zip) is everything above. [omuo-speck-world.zip](https://github.com/xcproj/omuo-speck/releases/latest/download/omuo-speck-world.zip) is that and 54,000 more characters: Chinese, Japanese, Korean, Hindi, Bengali, Tamil, Thai, Amharic, Cherokee, Osage and most other writing in use today. Both have the same name, so install one or the other.
+
+The extra ones come from [GNU Unifont](https://unifoundry.com/unifont), set in dots half the size, because they need more of them. Some aren't joined the way a reader would expect:
+
+- In Hindi the common joined letters work. In other languages of South and Southeast Asia, letters that should stack or merge stand side by side with a mark between them.
+- Mongolian, Syriac, N'Ko and Adlam letters don't connect.
+- They're upright or leaning, in every weight, but there's no adjustable version.
 
 ## Styles
 
@@ -72,7 +82,9 @@ In other apps, look for ligatures (for the pictures) and stylistic sets. Not eve
 - `specimen.html` shows everything. Open it in a browser.
 - `glyphs.txt` is every drawing. A `#` is a dot.
 - `syllabics.py` has the drawings for Canadian syllabics. Each shape is drawn once and turned to make the rest.
+- `arabic.py` has the Arabic letters, each with the shapes it takes at the start, middle and end of a word.
 - `make.py` turns the drawings into the font.
+- `world.py` makes the ones with every language, with the drawings in `unifont.hex.gz`, and `pack.py` zips it all up.
 
 ## Add your own
 
@@ -81,10 +93,12 @@ Draw it in `glyphs.txt`, then:
 ```
 pip install fonttools brotli
 python make.py
+python world.py
+python pack.py
 ```
 
 Lines have to stay one dot thick, or it won't build. A dot standing on its own can be two by two.
 
 ## Licence
 
-The [SIL Open Font License 1.1](OFL.txt). Use it for anything, including things you sell. Change it and share it, but keep the same licence, and don't sell the font by itself.
+The [SIL Open Font License 1.1](OFL.txt). Use it for anything, including things you sell. Change it and share it, but keep the same licence, and don't sell the font by itself. The characters from GNU Unifont are under it too.
