@@ -26,6 +26,7 @@ from fontTools.varLib import instancer
 from fontTools.varLib.featureVars import addFeatureVariations
 
 import arabic
+import ethiopic
 import syllabics
 
 HERE = Path(__file__).parent
@@ -267,6 +268,58 @@ for i in range(1, 9):  # little bars that climb, for drawing charts in a line of
 for code, other in {0xB5: 0x3BC, 0x2010: 0x2D, 0x2011: 0x2D, 0x2012: 0x2013, 0x2032: 0x27, 0x2033: 0x22, 0x2126: 0x3A9, 0x2219: 0xB7, 0x2009: 32, 0x202F: 32}.items():
     cmap.setdefault(code, cmap[other])
 
+for code, (dots, width) in ethiopic.build().items():
+    put(f"u{code:04X}", dots, width + 1)
+    cmap[code], shape[code] = f"u{code:04X}", (dots, width)
+
+# Cherokee and Osage small letters are the capitals drawn smaller. There's no room for that here, so they're the same
+for small, big, many in ((0xAB70, 0x13A0, 80), (0x13F8, 0x13F0, 6), (0x104D8, 0x104B0, 36)):
+    for i in range(many):
+        cmap[small + i], shape[small + i] = cmap[big + i], shape[big + i]
+
+# ---- Thai and Lao: vowels and tones that go over or under a letter, lined up with its right side ----
+SEA = {  # the last part of the Thai code -> what it looks like. Lao has the same ones 0x80 further on
+    0x31: "#...# ####.", 0x34: ".###. #####", 0x35: "....# .##.# #####", 0x36: "...#. .##.# ####.", 0x37: "..#.# .##.# #####",
+    0x47: ".#### #.... #.##.", 0x48: "# #", 0x49: "##.. .#.# .##.", 0x4A: "#.#.# .#.#.", 0x4B: ".#. ### .#.", 0x4C: "..## .#.. .##.", 0x4D: ".#. #.# .#.", 0x4E: ".## .#. #..",
+    0x38: "## .#", 0x39: "##.# .###", 0x3A: "#",
+}
+LAO = {0x34: ".###. #...#", 0x35: ".###. #..##", 0x36: ".###. #.#.#", 0x37: ".###. #.###", 0x3B: ".#### #....", 0x3C: ".#.# #.#."}
+sea = {"over": [], "tone": [], "under": []}
+for base, table in ((0xE00, SEA), (0xE80, {**{k: v for k, v in SEA.items() if k not in (0x47, 0x4E, 0x3A)}, **LAO})):
+    for part, text in table.items():
+        rows, name = text.split(), f"u{base + part:04X}"
+        kind = "under" if part in (0x38, 0x39, 0x3A, 0x3C) else "tone" if part in (0x48, 0x49, 0x4A, 0x4B, 0x4C, 0x4E) else "over"
+        dots = spots(rows, -1 - len(rows[0]), -2 if kind == "under" else 6 + len(rows))
+        put(name, dots, 0)
+        cmap[base + part] = name
+        sea[kind].append(name)
+        if kind == "under":
+            put(f"{name}.low", [(x, y - 2) for x, y in dots], 0)  # under a letter that has a tail
+        else:
+            put(f"{name}.left", [(x - 2, y) for x, y in dots], 0)  # beside a letter with a tall right side
+        if kind == "tone":
+            put(f"{name}.high", [(x, y + 4) for x, y in dots], 0)  # over a vowel
+            put(f"{name}.highleft", [(x - 2, y + 4) for x, y in dots], 0)
+for am, aa, ring in ((0xE33, 0xE32, 0xE4D), (0xEB3, 0xEB2, 0xECD)):  # the ring goes over the letter before
+    put(f"u{am:04X}", set(shape[aa][0]) | made[f"u{ring:04X}"][0], 5)
+    cmap[am] = f"u{am:04X}"
+TALL, TAILS = [0xE1B, 0xE1D, 0xE1F, 0xE2C, 0xE9B, 0xE9D, 0xE9F, 0xEA2], [0xE0D, 0xE0E, 0xE0F, 0xE10, 0xE24, 0xE26, 0xE8A, 0xE96]
+
+
+def sea_rules():
+    """which place each mark takes, from the letter and marks before it"""
+    group = lambda names: "[" + " ".join(names) + "]"
+    tall, tails, over = group(cmap[c] for c in TALL), group(cmap[c] for c in TAILS), sea["over"]
+    left, under = [f"{g}.left" for g in over], sea["under"]
+    out = [f"lookup {to} {{ {' '.join(f'sub {g} by {g}.{to};' for g in names)} }} {to};" for to, names in (("low", under), ("left", over + sea["tone"]), ("high", sea["tone"]), ("highleft", sea["tone"]))]
+    lows = group([f"{g}.low" for g in under] + under)
+    return out + ["feature ccmp {",
+        f"  lookup SEA_FOOT {{ sub {tails} {group(under)}' lookup low; }} SEA_FOOT;",
+        f"  lookup SEA_TALL {{ sub {tall} {group(over + sea['tone'])}' lookup left; sub {tall} {lows} {group(over + sea['tone'])}' lookup left; }} SEA_TALL;",
+        f"  lookup SEA_TONE {{ sub {group(left)} {group(sea['tone'])}' lookup highleft; sub {group(over)} {group(sea['tone'])}' lookup high; sub {group(sea['tone'])}' lookup high [u0E33 u0EB3]; }} SEA_TONE;",
+        "} ccmp;"]
+
+
 # accents typed on their own after a letter: every Cyrillic vowel, and r, gets a proper joined shape
 joined, loose = {}, {}
 for mark in (*ABOVE, *BELOW):
@@ -365,7 +418,7 @@ def squared(dots):
 
 swap = swaps["ss02"] = {}
 # not in Hebrew or syllabics, where a square corner can make it a different letter
-letters = {cmap[c] for c in cmap if chr(c).isalnum() and (c < 0x530 or 0x1E00 <= c)} | set(joined.values())
+letters = {cmap[c] for c in cmap if chr(c).isalnum() and (c < 0x530 or 0x1E00 <= c < 0x2D00)} | set(joined.values())
 for g in sorted(letters | {new for old in list(swaps.values()) for new in old.values()}):
     dots, width = made[g]
     if more := squared(dots):
@@ -386,6 +439,7 @@ def rules():
     out += sorted({f"  sub {cmap[c]} {loose[m]} by {g};" for (c, m), g in joined.items()})
     out += [f"  sub u0651 u{c:04X} by {g};" for c, g in stacks.items()] + [f"  sub u{c:04X} u0651 by {g};" for c, g in stacks.items()]
     out += ["} ccmp;"]
+    out += sea_rules()
     for form, swap in arab.items():
         out += [f"feature {form} {{", *(f"  sub {a} by {b};" for a, b in swap.items()), f"}} {form};"]
     out += ["feature rlig {", "  lookupflag IgnoreMarks;"]
@@ -599,7 +653,7 @@ DOT = {"at": [tables[b"glyf"][1] + start, tables[b"glyf"][1] + start + 96], "lea
 page = HERE / "specimen.html"
 html = page.read_text(encoding="utf8")
 named = {c for _, _, c in icons}
-GROUPS = {"Latin": [(0x21, 0x300), (0x1E00, 0x1F00), (0x2C65, 0x2C67)], "Cyrillic": [(0x400, 0x530)], "Greek": [(0x370, 0x400)], "Hebrew": [(0x590, 0x600)], "Arabic": [(0x600, 0x700)], "Georgian": [(0x10A0, 0x1100)], "Armenian": [(0x530, 0x590)], "Japanese kana": [(0x3040, 0x3100)], "Canadian syllabics": [(0x1400, 0x1680), (0x18B0, 0x1900), (0x11AB0, 0x11AC0)], "Signs and symbols": [(0x21, 0xC0), (0x2000, 0x2C00)]}
+GROUPS = {"Latin": [(0x21, 0x300), (0x1E00, 0x1F00), (0x2C65, 0x2C67)], "Cyrillic": [(0x400, 0x530)], "Greek": [(0x370, 0x400)], "Hebrew": [(0x590, 0x600)], "Arabic": [(0x600, 0x700)], "Georgian": [(0x10A0, 0x1100)], "Armenian": [(0x530, 0x590)], "Japanese kana": [(0x3040, 0x3100)], "Thai": [(0xE00, 0xE80)], "Lao": [(0xE80, 0xF00)], "Ethiopic": [(0x1200, 0x1380)], "Cherokee": [(0x13A0, 0x1400)], "Osage": [(0x104B0, 0x10500)], "Tifinagh": [(0x2D30, 0x2D80)], "Canadian syllabics": [(0x1400, 0x1680), (0x18B0, 0x1900), (0x11AB0, 0x11AC0)], "Signs and symbols": [(0x21, 0xC0), (0x2000, 0x2C00)]}
 letters = {name: "".join(chr(c) for a, b in spans for c in range(a, b) if c in cmap and (chr(c).isalpha() if name != "Signs and symbols" else not chr(c).isalpha() and (c not in named or c < 0x2300) and c not in (0xA0, 0x2009, 0x202F))) for name, spans in GROUPS.items()}
 styles_shown = [[t, BUNDLES[t][0] if t in BUNDLES else "Square corners"] for t in ("ss01", "ss02", "ss03", "ss05")] + [[t, l, "".join(chr(c) for c, _ in g)] for t, (l, g) in sets.items() if t != "ss04"]
 for mark, value in (("STYLES", json.dumps(styles_shown, ensure_ascii=False)), ("LETTERS", json.dumps(letters, ensure_ascii=False)), ("FONT", "data:font/woff2;base64," + base64.b64encode(whole).decode()), ("DOT", json.dumps(DOT)), ("DIAL", json.dumps(base64.b64encode(gzip.compress(dial, 9, mtime=0)).decode())), ("ICONS", json.dumps([[n, chr(c)] for n, _, c in icons if n != "box"], ensure_ascii=False))):
