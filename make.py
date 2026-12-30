@@ -8,6 +8,7 @@ import base64
 import gzip
 import io
 import json
+import math
 import re
 import struct
 import unicodedata
@@ -21,11 +22,13 @@ from fontTools.ttLib.tables._g_l_y_f import Glyph
 from fontTools.ttLib.tables.ttProgram import Program
 from fontTools.ttLib.tables.TupleVariation import TupleVariation
 from fontTools.varLib import instancer
+from fontTools.varLib.featureVars import addFeatureVariations
 
 HERE = Path(__file__).parent
 CELL, TOP = 100, 6  # one step of the grid, and the row that capitals reach
-THIN, REGULAR, BOLD = 28, 46, 56  # how big the dot is at each weight
-WEIGHTS = {"Thin": 100, "Light": 250, "Regular": 400, "Medium": 500, "Bold": 700, "Black": 900}
+THIN, REGULAR, BLACK, EXTRA = 28, 46, 56, 71  # how big the dot is at 100, 400, 900 and 1000. The last two are big enough to overlap
+WEIGHTS = {"Thin": 100, "Light": 250, "Regular": 400, "Medium": 500, "Bold": 700, "Black": 900, "Extra Black": 1000}
+SLANT, ITALIC = math.tan(math.radians(20)), 12  # how far it can lean, sideways for each step up, and how many degrees the italics do
 SPECK = 17  # the only smaller dots, for the lines of a staff
 
 
@@ -97,7 +100,7 @@ def spots(rows, dx=0, top=None):
     return [(x + dx, top - y) for y, r in enumerate(rows) for x, c in enumerate(r) if c == "#"]
 
 
-for kind, size in (("dot", REGULAR), ("speck", SPECK)):
+for kind, size in (("dot", REGULAR), ("still", REGULAR), ("speck", SPECK)):
     glyphs[kind], widths[kind] = disc(size), 0
 
 icons = []
@@ -321,12 +324,13 @@ for g in sorted(letters | {new for old in list(swaps.values()) for new in old.va
         put(f"{g}.sq", dots | more, width)
         swap[g] = f"{g}.sq"
 # sets made of the ones above
-BUNDLES = {"ss01": ("Hyperlegible", ["cv03", "cv07", "cv10", "cv11", "cv12", "cv13"]), "ss03": ("Schoolbook", ["cv01", "cv05", "cv06", "cv08", "cv09"])}
+BUNDLES = {"ss01": ("Hyperlegible", ["cv03", "cv07", "cv10", "cv11", "cv12", "cv13"]), "ss03": ("Schoolbook", ["cv01", "cv05", "cv06", "cv08", "cv09"]), "ss05": ("Crafted", ["cv03", *(f"cv{n}" for n in range(15, 29))])}
 
 
 def rules():
     letters = {chr(c): g for c, g in cmap.items()}
-    out = ["languagesystem DFLT dflt;", "languagesystem latn dflt;", "feature liga {"]
+    out = ["languagesystem DFLT dflt;", "languagesystem latn dflt;", "feature liga {",
+           "  lookup MINE useExtension { sub mine00 mine00 by mine01; } MINE;"]  # does nothing. The website points it at the names of the characters people add
     for name, gid, _ in sorted(icons, key=lambda i: -len(i[0])):
         for word in (name.lower(), name.upper()):  # so a name still works in text that's set in capitals
             out.append("  sub " + " ".join(letters[c] for c in f":{word}:") + f" by {gid};")
@@ -352,9 +356,11 @@ def styles():
     for tag, swap in swaps.items():
         out += [f"lookup {tag}_swap {{", *(f"  sub {a} by {b};" for a, b in swap.items()), f"}} {tag}_swap;"]
     for tag, (label, _) in sets.items():
+        if tag == "ss04":
+            continue
         out += [f"feature {tag} {{", f'  cvParameters {{ FeatUILabelNameID {{ name "{plain(label)}"; }}; }};', f"  lookup {tag}_swap;", f"}} {tag};"]
     out += ["feature zero {", "  lookup cv03_swap;", "} zero;"]
-    for tag, (label, tags) in {**BUNDLES, "ss02": ("Square corners", ["ss02"])}.items():
+    for tag, (label, tags) in {**BUNDLES, "ss02": ("Square corners", ["ss02"]), "ss04": ("Italic letters", ["ss04"])}.items():
         out += [f"feature {tag} {{", f'  featureNames {{ name "{label}"; }};', *(f"  lookup {t}_swap;" for t in tags), f"}} {tag};"]
     return out
 
@@ -363,8 +369,23 @@ def plain(label):
     return "".join(c if ord(c) < 128 else f"\\{ord(c):04x}" for c in label)
 
 
-first = [".notdef", "space", "dot", "speck"]
-order = first + sorted(set(glyphs) - set(first))
+# letters, numbers and punctuation can lean. Pictures, arrows and music stay upright, and are made of a dot of their own that never does
+def leans(code):
+    return (code < 0x2190 and code not in (0xA9, 0xAE, 0x2122)) or 0x2150 <= code < 0x2160
+
+
+upright = ({g for c, g in cmap.items() if not leans(c)} | set(staff.values()) | {".notdef"}) - {g for c, g in cmap.items() if leans(c)}
+upright |= {new for swap in swaps.values() for old, new in swap.items() if old in upright}
+for g in upright:
+    for part in getattr(glyphs[g], "components", []):
+        part.glyphName = part.glyphName.replace("dot", "still")
+first = [".notdef", "space", "dot", "still", "speck"]
+leaning = sorted(set(glyphs) - set(first) - upright)
+MINE = 32  # empty places for characters people add on the website: some for letters, which lean, and as many for pictures, which don't
+spare = [f"mine{i:02}" for i in range(MINE * 2)]
+for g in spare:
+    glyphs[g], widths[g] = Glyph(), 5 * CELL
+order = first + leaning + spare + sorted(upright - set(first))
 fb = FontBuilder(1000, isTTF=True)
 fb.setupGlyphOrder(order)
 fb.setupCharacterMap(cmap)
@@ -374,15 +395,15 @@ fb.setupHorizontalMetrics({g: (widths[g], getattr(fb.font["glyf"][g], "xMin", 0)
 # before old Windows apps cut it off, and bit 7 of fsSelection keeps everyone else from using them, so it looks the same everywhere.
 fb.setupHorizontalHeader(ascent=950, descent=-250)
 fb.setupNameTable({
-    "familyName": "omuo speck Variable", "styleName": "Regular", "uniqueFontIdentifier": "omuo speck Variable 1.2",
-    "fullName": "omuo speck Variable", "psName": "OmuoSpeckVariable-Regular", "version": "Version 1.200",
+    "familyName": "omuo speck Variable", "styleName": "Regular", "uniqueFontIdentifier": "omuo speck Variable 1.3",
+    "fullName": "omuo speck Variable", "psName": "OmuoSpeckVariable-Regular", "version": "Version 1.300",
     "copyright": "Copyright 2026 Niko (https://niko.computer)", "manufacturer": "omuo", "designer": "Niko",
     "vendorURL": "https://niko.computer/things/omuo-speck", "designerURL": "https://niko.computer",
     "licenseDescription": "This Font Software is licensed under the SIL Open Font License, Version 1.1.", "licenseInfoURL": "https://openfontlicense.org",
 })
 fb.setupOS2(version=4, fsSelection=0x40 | 0x80, sTypoAscender=950, sTypoDescender=-250, sTypoLineGap=0, usWinAscent=1500, usWinDescent=500, sCapHeight=700, sxHeight=500, usWeightClass=400, fsType=0)
 fb.setupPost()
-fb.font["head"].fontRevision = 1.2
+fb.font["head"].fontRevision = 1.3
 
 # Leave the dots exactly where they are drawn. Without this, browsers nudge whole rows on to the nearest pixel and the gaps come out uneven.
 for g in fb.font["glyf"].glyphs.values():
@@ -395,8 +416,8 @@ prep.program.fromAssembly(["PUSHW[ ]", "511", "SCANCTRL[ ]", "PUSHB[ ]", "4", "S
 fb.font["maxp"].maxStackElements = 8  # room for the little program above
 gasp = fb.font["gasp"] = newTable("gasp")
 gasp.version, gasp.gaspRange = 1, {0xFFFF: 0x000A}
-fb.setupFvar([("wght", 100, 400, 900, "Weight"), ("ROND", 0, 100, 100, "Roundness")], [
-    {"location": {"wght": w, "ROND": 100}, "stylename": n} for n, w in WEIGHTS.items()])
+fb.setupFvar([("wght", 100, 400, 1000, "Weight"), ("ROND", 0, 100, 100, "Roundness"), ("slnt", -20, 0, 0, "Slant"), ("SPAC", -100, 0, 200, "Spacing")], [
+    {"location": {"wght": w, "ROND": 100, "slnt": -ITALIC * i, "SPAC": 0}, "stylename": f"{n} Italic".replace("Regular ", "") if i else n} for i in (0, 1) for n, w in WEIGHTS.items()])
 
 
 def box(radius):
@@ -406,7 +427,8 @@ def box(radius):
     return [p for i in range(8) for p in (on[i], tuple((a + b) / 2 for a, b in zip(on[i], on[(i + 1) % 8])))]
 
 
-round_, minus, plus = (disc(z).coordinates for z in (REGULAR, THIN, BOLD))
+round_, minus, plus, most = (disc(z).coordinates for z in (REGULAR, THIN, BLACK, EXTRA))
+AT = (900 - 400) / (1000 - 400)  # how far along Black is
 
 
 def step(*parts):
@@ -414,63 +436,96 @@ def step(*parts):
     return [tuple(round(sum(k * p[i][a] for k, p in parts)) for a in (0, 1)) for i in range(16)] + [(0, 0)] * 4
 
 
-fb.setupGvar({"dot": [
+def push(*parts):
+    """the moves that lean a square dot with the letter, so its edges line up with the ones above and below. Round ones only slide"""
+    return [(round(sum(k * box(z)[i][1] for k, z in parts) * SLANT), 0) for i in range(16)] + [(0, 0)] * 4
+
+
+def slide(name):
+    """each dot of a letter moves sideways, further the higher it is. Around the middle of the small letters, so it doesn't drift"""
+    return [TupleVariation({"slnt": (-1, -1, 0)}, [(round((part.y - 250) * SLANT), 0) for part in glyphs[name].components] + [(0, 0)] * 4)]
+
+
+grow = [
     TupleVariation({"wght": (-1, -1, 0)}, step((1, minus), (-1, round_))),
-    TupleVariation({"wght": (0, 1, 1)}, step((1, plus), (-1, round_))),
+    TupleVariation({"wght": (0, AT, 1)}, step((1, plus), (-1, round_))),
+    TupleVariation({"wght": (AT, 1, 1)}, step((1, most), (-1, round_))),
     TupleVariation({"ROND": (-1, -1, 0)}, step((1, box(REGULAR)), (-1, round_))),
     TupleVariation({"wght": (-1, -1, 0), "ROND": (-1, -1, 0)}, step((1, box(THIN)), (-1, box(REGULAR)), (-1, minus), (1, round_))),
-    TupleVariation({"wght": (0, 1, 1), "ROND": (-1, -1, 0)}, step((1, box(BOLD)), (-1, box(REGULAR)), (-1, plus), (1, round_))),
-]})
+    TupleVariation({"wght": (0, AT, 1), "ROND": (-1, -1, 0)}, step((1, box(BLACK)), (-1, box(REGULAR)), (-1, plus), (1, round_))),
+    TupleVariation({"wght": (AT, 1, 1), "ROND": (-1, -1, 0)}, step((1, box(EXTRA)), (-1, box(REGULAR)), (-1, most), (1, round_))),
+]
+moves = {"still": grow, "dot": grow + [
+    TupleVariation({"ROND": (-1, -1, 0), "slnt": (-1, -1, 0)}, push((1, REGULAR))),
+    TupleVariation({"wght": (-1, -1, 0), "ROND": (-1, -1, 0), "slnt": (-1, -1, 0)}, push((1, THIN), (-1, REGULAR))),
+    TupleVariation({"wght": (0, AT, 1), "ROND": (-1, -1, 0), "slnt": (-1, -1, 0)}, push((1, BLACK), (-1, REGULAR))),
+    TupleVariation({"wght": (AT, 1, 1), "ROND": (-1, -1, 0), "slnt": (-1, -1, 0)}, push((1, EXTRA), (-1, REGULAR))),
+], **{g: slide(g) for g in leaning if getattr(glyphs[g], "components", None)}}
+# The gap after a letter is one dot. This slider takes it from none to three, in hundredths of a dot. The staff has no gaps, or its lines would break
+for g in order:
+    if widths[g] and not g.startswith("staff") and g not in ("dot", "still"):
+        n = len(getattr(glyphs[g], "components", None) or getattr(glyphs[g], "coordinates", None) or [])
+        moves.setdefault(g, [])
+        moves[g] = moves[g] + [TupleVariation({"SPAC": peak}, [(0, 0)] * (n + 1) + [(by, 0), (0, 0), (0, 0)]) for peak, by in (((-1, -1, 0), -100), ((0, 1, 1), 200))]
+fb.setupGvar(moves)
 addOpenTypeFeaturesFromString(fb.font, rules())
 fb.font["OS/2"].recalcUnicodeRanges(fb.font)
 
 for folder in ("fonts", "web", "adjustable"):
     (HERE / folder).mkdir(exist_ok=True)
 adjustable = HERE / "adjustable" / "omuo-speck.ttf"
+master = io.BytesIO()
+fb.save(master)
+addFeatureVariations(fb.font, [([{"slnt": (-1, -.3)}], swaps["ss04"])], featureTag="rvrn")  # past 6 degrees, the italic letters come in by themselves
 fb.save(adjustable)
 fb.font.flavor = "woff2"
 fb.font.save(adjustable.with_suffix(".woff2"))
 
 
-def plain_font(label, weight):
+def plain_font(label, weight, italic=False):
     """one weight on its own. iPhones draw the adjustable font at its thinnest whatever weight they're asked for, and these always work"""
-    font = instancer.instantiateVariableFont(TTFont(adjustable), {"wght": weight, "ROND": 100})
+    font = instancer.instantiateVariableFont(TTFont(io.BytesIO(master.getvalue())), {"wght": weight, "ROND": 100, "slnt": -ITALIC * italic, "SPAC": 0})
+    if italic:  # the italic letters move in for good
+        for old, new in swaps["ss04"].items():
+            font["glyf"][old], font["hmtx"][old] = font["glyf"][new], font["hmtx"][new]
+        font["post"].italicAngle, font["hhea"].caretSlopeRise, font["hhea"].caretSlopeRun = -ITALIC, 1000, round(1000 * SLANT * ITALIC / 20)
     basic = label in ("Regular", "Bold")  # old apps only know these two, so the others look like families of their own to them
-    names = {1: "omuo speck" if basic else f"omuo speck {label}", 2: label if basic else "Regular", 3: f"omuo speck {label} 1.2", 4: f"omuo speck {label}", 6: f"OmuoSpeck-{label}"}
+    whole_label = f"{label} Italic".replace("Regular ", "") if italic else label
+    names = {1: "omuo speck" if basic else f"omuo speck {label}", 2: whole_label if basic else "Italic" if italic else "Regular", 3: f"omuo speck {whole_label} 1.3", 4: f"omuo speck {whole_label}", 6: f"OmuoSpeck-{whole_label.replace(' ', '')}"}
     if not basic:
-        names |= {16: "omuo speck", 17: label}
+        names |= {16: "omuo speck", 17: whole_label}
     for n in (1, 2, 3, 4, 6, 16, 17, 25):
         font["name"].removeNames(nameID=n)
     for n, text in names.items():
         font["name"].setName(text, n, 3, 1, 0x409)
         font["name"].setName(text, n, 1, 0, 0)
     bold = label == "Bold"
-    font["OS/2"].usWeightClass, font["OS/2"].fsSelection, font["head"].macStyle = weight, 0x80 | (0x20 if bold else 0x40), int(bold)
+    font["OS/2"].usWeightClass, font["OS/2"].fsSelection, font["head"].macStyle = weight, 0x80 | (0x20 * bold | italic if bold or italic else 0x40), bold | italic << 1
     return font
 
 
-for label, weight in WEIGHTS.items():
-    font = plain_font(label, weight)
-    font.save(HERE / "fonts" / f"omuo-speck-{label}.ttf")
+for label, weight, italic in [(*w, i) for i in (False, True) for w in WEIGHTS.items()]:
+    font, file = plain_font(label, weight, italic), f"omuo-speck-{label}{'Italic' * italic}".replace(" ", "").replace("RegularItalic", "Italic")
+    font.save(HERE / "fonts" / f"{file}.ttf")
     font.flavor = "woff2"
-    font.save(HERE / "web" / f"omuo-speck-{label}.woff2")
+    font.save(HERE / "web" / f"{file}.woff2")
 whole = (HERE / "web" / "omuo-speck-Regular.woff2").read_bytes()
 
 # A plain font for pages with sliders. The page writes a new dot over the old one, so any weight and roundness works in every browser.
 # The dot is stored at full length, so another always fits in the same 96 bytes.
-font = plain_font("Black", 900)  # the biggest dot, so every letter's box has room for it
+font = plain_font("Extra Black", 1000)  # the biggest dot, so every letter's box has room for it
 font.recalcBBoxes, font["glyf"].padding = False, 4
-shape_ = disc(BOLD)
+shape_ = disc(EXTRA)
 flat = [(b[0] - a[0], b[1] - a[1]) for a, b in zip([(0, 0), *shape_.coordinates], shape_.coordinates)]
 flags = bytes(f & 1 for f in shape_.flags)
-font["glyf"]["dot"] = Glyph(struct.pack(">5hHH", 1, -BOLD, -BOLD, BOLD, BOLD, 15, 0) + flags + struct.pack(">32h", *(x for x, _ in flat), *(y for _, y in flat)) + bytes(2))
+font["glyf"]["dot"], font["glyf"]["still"] = (Glyph(struct.pack(">5hHH", 1, -EXTRA, -EXTRA, EXTRA, EXTRA, 15, 0) + flags + struct.pack(">32h", *(x for x, _ in flat), *(y for _, y in flat)) + bytes(2)) for _ in range(2))
 dial = io.BytesIO()
 font.save(dial)
 dial = dial.getvalue()
 tables = {dial[i:i + 4]: (i + 4, *struct.unpack(">2L", dial[i + 8:i + 16])) for i in range(12, 12 + 16 * struct.unpack(">H", dial[4:6])[0], 16)}
-start, end = TTFont(io.BytesIO(dial))["loca"][order.index("dot")], TTFont(io.BytesIO(dial))["loca"][order.index("dot") + 1]
-assert end - start == 96, end - start
-DOT = {"at": tables[b"glyf"][1] + start, "sum": tables[b"glyf"][0], "head": tables[b"head"][1] + 8, "sizes": [THIN, REGULAR, BOLD],
+start, end = TTFont(io.BytesIO(dial))["loca"][order.index("dot")], TTFont(io.BytesIO(dial))["loca"][order.index("speck")]
+assert end - start == 192, end - start
+DOT = {"at": [tables[b"glyf"][1] + start, tables[b"glyf"][1] + start + 96], "leaning": [len(first), len(first) + len(leaning) + MINE], "mine": [len(first) + len(leaning), MINE], "slant": round(SLANT, 5), "sum": tables[b"glyf"][0], "head": tables[b"head"][1] + 8, "sizes": [THIN, REGULAR, BLACK, EXTRA],
        "round": [n for p in disc(1000).coordinates for n in p], "square": [round(n) for p in box(1000) for n in p]}
 
 # the page that shows it all carries the font and the names inside it, so it's one file that opens anywhere
@@ -479,7 +534,7 @@ html = page.read_text(encoding="utf8")
 named = {c for _, _, c in icons}
 GROUPS = {"Latin": [(0x21, 0x250), (0x1E00, 0x1F00)], "Cyrillic": [(0x400, 0x530)], "Greek": [(0x370, 0x400)], "Signs and symbols": [(0x21, 0xC0), (0x2000, 0x2C00)]}
 letters = {name: "".join(chr(c) for a, b in spans for c in range(a, b) if c in cmap and (chr(c).isalpha() if name != "Signs and symbols" else not chr(c).isalpha() and (c not in named or c < 0x2300) and c not in (0xA0, 0x2009, 0x202F))) for name, spans in GROUPS.items()}
-styles_shown = [[t, BUNDLES[t][0] if t in BUNDLES else "Square corners"] for t in ("ss01", "ss02", "ss03")] + [[t, l, "".join(chr(c) for c, _ in g)] for t, (l, g) in sets.items()]
+styles_shown = [[t, BUNDLES[t][0] if t in BUNDLES else "Square corners"] for t in ("ss01", "ss02", "ss03", "ss05")] + [[t, l, "".join(chr(c) for c, _ in g)] for t, (l, g) in sets.items() if t != "ss04"]
 for mark, value in (("STYLES", json.dumps(styles_shown, ensure_ascii=False)), ("LETTERS", json.dumps(letters, ensure_ascii=False)), ("FONT", "data:font/woff2;base64," + base64.b64encode(whole).decode()), ("DOT", json.dumps(DOT)), ("DIAL", json.dumps(base64.b64encode(gzip.compress(dial, 9, mtime=0)).decode())), ("ICONS", json.dumps([[n, chr(c)] for n, _, c in icons if n != "box"], ensure_ascii=False))):
     html, n = re.subn(rf"/\*{mark}\*/.*?/\*END\*/", lambda _: f"/*{mark}*/{'src: url(' + value + ')' if mark == 'FONT' else value}/*END*/", html, flags=re.S)
     assert n == 1, mark

@@ -8,8 +8,9 @@ A free font made entirely of dots. Every letter sits on the same grid, and every
 
 - 1135 characters: Latin with accents, Vietnamese, Cyrillic, Greek, and plenty of signs and arrows.
 - 130 pictures and symbols with names, including the keys on Mac, Windows and Linux keyboards. Type a name between two colons, like `:heart:` or `:coffee:`.
-- Six weights: Thin, Light, Regular, Medium, Bold and Black.
-- An adjustable version with a weight slider from 100 to 900 (`wght`) and a roundness slider from 0 to 100 (`ROND`), which turns the dots into squares.
+- Seven weights: Thin, Light, Regular, Medium, Bold, Black and Extra Black, each with an italic.
+- The italics lean, and a, e, f and k (and г, д, и, п and т) change shape. Pictures, arrows and music stay upright.
+- An adjustable version with four sliders: weight from 100 to 1000 (`wght`), roundness from 0 to 100 (`ROND`), which turns the dots into squares, slant from 0 to -20 (`slnt`), and spacing from -100 to 200 (`SPAC`), which is the gap between letters: none, one dot at 0, and three dots at 200. Square dots lean with the letter, so their edges line up.
 
 ## Styles
 
@@ -18,6 +19,7 @@ A free font made entirely of dots. Every letter sits on the same grid, and every
 | `ss01` | Hyperlegible |
 | `ss02` | Square corners |
 | `ss03` | Schoolbook |
+| `ss04` | Italic letters, without the lean |
 | `cv01` | Single-storey a (a) |
 | `cv02` | Two-storey g (g) |
 | `cv03` | Slashed zero (0) |
@@ -32,6 +34,21 @@ A free font made entirely of dots. Every letter sits on the same grid, and every
 | `cv12` | J with a bar (J) |
 | `cv13` | Footed d, q and u (d q u) |
 | `cv14` | Pointed Л and Д (Л Д л д) |
+| `cv15` | High B, P and R (B P R Я) |
+| `cv16` | High S (S) |
+| `cv17` | High E, F and H (E F H) |
+| `cv18` | High K, X and Y (K X Y) |
+| `cv19` | High G (G) |
+| `cv20` | High M and N (M N) |
+| `cv21` | Low W (W) |
+| `cv22` | Plain J (J) |
+| `cv23` | Spurred stems (b d p q r) |
+| `cv24` | Wide h, n and u (h n u) |
+| `cv25` | Wide j (j) |
+| `cv26` | Flat w (w) |
+| `cv27` | Footed 1 and 2 (1 2) |
+| `cv28` | Kinked 4, 6, 7 and 9 (4 6 7 9) |
+| `ss05` | Crafted: a slashed zero and everything from `cv15` to `cv28` |
 | `ss20` | Music: a to g and A to G become notes on a staff |
 
 On a website:
@@ -39,6 +56,7 @@ On a website:
 ```css
 @font-face { font-family: "omuo speck"; src: url("omuo-speck-Regular.woff2") format("woff2"); font-weight: 400; }
 @font-face { font-family: "omuo speck"; src: url("omuo-speck-Bold.woff2") format("woff2"); font-weight: 700; }
+@font-face { font-family: "omuo speck"; src: url("omuo-speck-Italic.woff2") format("woff2"); font-weight: 400; font-style: italic; }
 
 p { font-family: "omuo speck"; font-weight: 700; font-feature-settings: "ss01"; }
 ```
@@ -47,9 +65,9 @@ In other apps, look for ligatures (for the pictures) and stylistic sets. Not eve
 
 ## Files
 
-- `fonts/` has the six weights to install on your computer.
-- `web/` has the same six for websites.
-- `adjustable/` has the one with the sliders. iPhones draw it at its thinnest whatever you ask for, and Macs may too, so use the six weights if it has to look right everywhere.
+- `fonts/` has the seven weights and their italics to install on your computer.
+- `web/` has the same ones for websites.
+- `adjustable/` has the one with the sliders. iPhones draw it at its thinnest whatever you ask for, and Macs may too, so use the ready-made ones if it has to look right everywhere.
 - `specimen.html` shows everything. Open it in a browser.
 - `glyphs.txt` is every drawing. A `#` is a dot.
 - `make.py` turns the drawings into the font.
