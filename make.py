@@ -625,8 +625,14 @@ def save_one(style):
 
 styles_made = [(*w, i) for i in (False, True) for w in WEIGHTS.items()]
 if "fork" in multiprocessing.get_all_start_methods():  # all at once where the computer can, one by one on Windows
-    with multiprocessing.get_context("fork").Pool() as pool:
-        pool.map(save_one, styles_made, 1)
+    fork, many = multiprocessing.get_context("fork"), multiprocessing.cpu_count()
+    workers = [fork.Process(target=lambda mine: [save_one(one) for one in mine], args=(styles_made[i::many],)) for i in range(min(many, len(styles_made)))]
+    for w in workers:
+        w.start()
+    for w in workers:
+        w.join()
+    if any(w.exitcode for w in workers):
+        raise SystemExit("some of the fonts couldn't be made")
 else:
     for one in styles_made:
         save_one(one)
