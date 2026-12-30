@@ -283,6 +283,13 @@ for code, (dots, width) in ethiopic.build().items():
     put(f"u{code:04X}", dots, width + 1)
     cmap[code], shape[code] = f"u{code:04X}", (dots, width)
 
+# Greek and Cyrillic letters that look like Latin ones share their shapes, so they always match. Other alphabets keep their own
+# copy, or changing a Latin letter would change them too
+for code, _ in same:
+    if 0x530 <= code < 0x1D00 or 0x2D00 <= code < 0x1D000:
+        put(f"u{code:04X}", shape[code][0], shape[code][1] + 1)
+        cmap[code] = f"u{code:04X}"
+
 # Cherokee and Osage small letters are the capitals drawn smaller. There's no room for that here, so they're the same
 for small, big, many in ((0xAB70, 0x13A0, 80), (0x13F8, 0x13F0, 6), (0x104D8, 0x104B0, 36)):
     for i in range(many):
