@@ -1,19 +1,60 @@
+<img src="images/icon.webp" width="96" alt="">
+
 # omuo speck
 
-A free font made entirely of dots. Every letter sits on the same grid, and every line is one dot thick.
+**A font made of dots.** Free, for anything.
 
-[Try it here](https://niko.computer/things/omuo-speck), or [download it](https://github.com/xcproj/omuo-speck/releases/latest/download/omuo-speck.zip).
+### [Download it](https://github.com/xcproj/omuo-speck/releases/latest/download/omuo-speck.zip)
 
-## What's in it
+![The word speck in white dots. The dots grow, turn square, lean over and shrink back again](images/slide.webp)
 
-- 3149 characters: Latin with accents, Vietnamese, Cyrillic, Greek, Hebrew, Arabic, Persian, Urdu, Georgian, Armenian, Amharic, Tigrinya, Thai, Lao, Cherokee, Osage, Tifinagh, Japanese kana, Canadian syllabics, and plenty of signs, currencies and arrows.
-- 726 syllabics, for Inuktitut, Cree, Ojibwe, Naskapi, Dene, Carrier, Blackfoot and Natsilingmiutut, and extra Latin letters for Salish and Dene languages, Hausa, Fula, Ewe, Akan and Khoisan languages.
-- 130 pictures and symbols with names, including the keys on Mac, Windows and Linux keyboards. Type a name between two colons, like `:heart:` or `:coffee:`.
-- Seven weights: Thin, Light, Regular, Medium, Bold, Black and Extra Black, each with an italic.
-- The italics lean, and a, e, f and k (and г, д, и, п and т) change shape. Pictures, arrows and music stay upright.
-- An adjustable version with four sliders: weight from 100 to 1000 (`wght`), roundness from 0 to 100 (`ROND`), which turns the dots into squares, slant from 0 to -20 (`slnt`), and spacing from -100 to 200 (`SPAC`), which is the gap between letters: none, one dot at 0, and three dots at 200. Square dots lean with the letter, so their edges line up.
+## One dot thick
 
-## Styles
+I wanted a dotted font for my website, so I made one.
+
+Every letter sits on the same grid, and every line is one dot thick. That's the whole rule.
+
+[See it in action](https://niko.computer/things/omuo-speck), or [draw your own letters](https://niko.computer/type) in Letterpad.
+
+## Good morning
+
+It speaks a lot of languages. There are more than 3,000 characters, in Latin, Cyrillic, Greek, Arabic, Hebrew, Georgian, Armenian, Amharic, Thai, Lao, Japanese kana, Cherokee, Osage, Tifinagh and Canadian syllabics.
+
+![Greetings in fifteen languages on coloured stripes](images/languages.webp)
+
+## Little pictures
+
+There are 130 pictures and symbols, and they're letters too, so they go anywhere text goes. Type a name between two colons and it turns into the picture.
+
+![Someone types :cat: and it turns into a cat, then a heart, a cup of coffee and a robot](images/names.webp)
+
+![Rows of little pictures, from a sun and a cloud to a ghost, a robot and a globe](images/pictures.webp)
+
+The keys on Mac, Windows and Linux keyboards are in there as well.
+
+## Round, square, fat, thin
+
+It comes in seven weights, from Thin to Extra Black, and each one has an italic. In the italics some letters change shape, not just lean.
+
+![Square letters that say Lean in, then Quick, fix a lynx in italics](images/italics.webp)
+
+There's also an adjustable one with four sliders:
+
+| Slider | Code | What it does |
+| --- | --- | --- |
+| Weight | `wght` | 100 to 1000, from tiny dots to fat ones |
+| Roundness | `ROND` | 100 is a circle, 0 is a square |
+| Lean | `slnt` | 0 to -20 |
+| Spacing | `SPAC` | -100 to 200, the gap between letters |
+
+## Change the letters
+
+Don't like the a? There's another one. There are 28 swaps for single letters, and a few sets that change lots at once, like Hyperlegible, Schoolbook and Crafted.
+
+![The same letters twice, plain on the left and in the Crafted set on the right](images/crafted.webp)
+
+<details>
+<summary>Every swap and its code</summary>
 
 | Code | What it does |
 | --- | --- |
@@ -52,7 +93,20 @@ A free font made entirely of dots. Every letter sits on the same grid, and every
 | `ss05` | Crafted: a slashed zero and everything from `cv15` to `cv28` |
 | `ss20` | Music: a to g and A to G become notes on a staff |
 
-On a website:
+</details>
+
+## It sings
+
+One switch, `ss20`, turns the letters a to g into notes.
+
+![A tune written on a staff, all in dots](images/music.webp)
+
+## Yours too
+
+1. [Download the zip](https://github.com/xcproj/omuo-speck/releases/latest/download/omuo-speck.zip) and unpack it.
+2. Open the `fonts` folder and install the ones you like.
+
+On a website, use the ones in `web`:
 
 ```css
 @font-face { font-family: "omuo speck"; src: url("omuo-speck-Regular.woff2") format("woff2"); font-weight: 400; }
@@ -62,23 +116,15 @@ On a website:
 p { font-family: "omuo speck"; font-weight: 700; font-feature-settings: "ss01"; }
 ```
 
-In other apps, look for ligatures (for the pictures) and stylistic sets. Not every app has them.
+In other apps, look for ligatures (for the pictures) and stylistic sets (for the letters). Not every app has them.
 
-## Files
+If you use the adjustable one, iPhones draw it at its thinnest whatever you ask for, and Macs might too. The ready-made ones look right everywhere.
 
-- `fonts/` has the seven weights and their italics to install on your computer.
-- `web/` has the same ones for websites.
-- `adjustable/` has the one with the sliders. iPhones draw it at its thinnest whatever you ask for, and Macs may too, so use the ready-made ones if it has to look right everywhere.
-- `specimen.html` shows everything. Open it in a browser.
-- `glyphs.txt` is every drawing. A `#` is a dot.
-- `syllabics.py` has the drawings for Canadian syllabics. Each shape is drawn once and turned to make the rest.
-- `arabic.py` has the Arabic letters, each with the shapes it takes at the start, middle and end of a word.
-- `ethiopic.py` draws the Amharic and Tigrinya letters once each and adds their vowels.
-- `make.py` turns the drawings into the font.
+---
 
-## Add your own
+## Draw your own
 
-Draw it in `glyphs.txt`, then:
+Every letter is a drawing in [glyphs.txt](glyphs.txt), where a `#` is a dot. Add yours, then build it with [Python](https://www.python.org):
 
 ```
 pip install fonttools brotli
@@ -87,6 +133,8 @@ python make.py
 
 Lines have to stay one dot thick, or it won't build. A dot standing on its own can be two by two.
 
+Arabic, Amharic and the syllabics have files of their own: `arabic.py`, `ethiopic.py` and `syllabics.py`. To see everything at once, open `specimen.html` in a browser.
+
 ## Licence
 
-The [SIL Open Font License 1.1](OFL.txt). Use it for anything, including things you sell. Change it and share it, but keep the same licence, and don't sell the font by itself.
+omuo speck is under the [SIL Open Font License](OFL.txt). Use it for anything, even things you sell. You can change it and share it too, as long as it keeps the same licence. The only thing you can't do is sell the font by itself.
